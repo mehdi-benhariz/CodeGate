@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonOf } from '../client.ts'
 import type { BranchCost } from './report.ts'
 
 const Result = z.object({
@@ -22,7 +23,6 @@ export async function branchCost(repo: string, branch: string): Promise<BranchCo
     if (!response.ok) throw new Error(`ClickHouse answered ${response.status}`)
     return { kind: 'known', ...Result.parse(await response.json()).data[0] }
   } catch (err) {
-    const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err
-    return { kind: 'unavailable', reason: cause instanceof Error ? cause.message || cause.name : String(cause) }
+    return { kind: 'unavailable', reason: reasonOf(err) }
   }
 }

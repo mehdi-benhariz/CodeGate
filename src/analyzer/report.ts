@@ -1,5 +1,7 @@
 import type { Impact, ImpactReport } from './impact.ts'
 import { MODULE } from './parse.ts'
+import type { FileHistory } from '../rework/change.ts'
+import type { PastRework } from '../rework/past-rework.ts'
 
 export const REPORT_MARKER = '<!-- codegate:impact -->'
 
@@ -28,7 +30,13 @@ function impactLine({ kind, name, path, confidence, via }: Impact): string {
   return `- **${confidence}** ${label(name)}${where}${reason}`
 }
 
-export function renderMarkdown(report: ImpactReport, cost: BranchCost): string {
+function historyLine({ path, changes, lines_added, lines_rewritten, reverted }: FileHistory): string {
+  return `- ${code(path)}: ${lines_rewritten} of ${plural(lines_added, 'added line')} rewritten within 14 days, over ${plural(changes, 'change')}` +
+    (reverted > 0 ? `, ${reverted} reverted` : '')
+}
+
+export function renderMarkdown(report: ImpactReport, cost: BranchCost, past: PastRework): string {
+  const reworked = past.kind === 'known' ? past.files.filter((file) => file.lines_rewritten > 0 || file.reverted > 0) : []
   const of = (kind: Impact['kind']) => report.impacted.filter((impact) => impact.kind === kind)
   const [endpoints, pages, tests, other] = [of('endpoint'), of('page'), of('test'), of('code')]
   const files = new Set(other.map((impact) => impact.path))
@@ -47,6 +55,11 @@ export function renderMarkdown(report: ImpactReport, cost: BranchCost): string {
       ? `AI cost for this branch: not available (${cost.reason.split('\n')[0]}).`
       : `AI cost for this branch: $${cost.cost_usd.toFixed(4)} over ${plural(cost.requests, 'request')}, proxied traffic only.` +
         (cost.unpriced > 0 ? ` ${plural(cost.unpriced, 'request')} had no known price.` : ''),
+    '',
+    past.kind === 'unavailable'
+      ? `Past rework of the changed files: not available (${past.reason.split('\n')[0]}).`
+      : `Past rework: ${reworked.length} of ${plural(report.changed_files.length, 'changed code file')} had lines rewritten or reverted soon after landing.`,
+    ...section('Past rework of the changed files', reworked.map(historyLine)),
     ...section('Broken import rules', report.rule_violations.map((found) => `- ${code(found.path)} imports ${code(found.imports)}. Rule: ${found.rule}`)),
     ...section('New imports that do not resolve', report.unresolved_imports.map((found) => `- ${code(found.specifier)} in ${code(found.path)}`)),
     ...section('Files the parser could not fully read', report.partly_parsed.map((path) => `- ${code(path)}`)),

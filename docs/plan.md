@@ -2,7 +2,7 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1 and P2 are built. Items marked "to prove" are assumptions that the named PR must test.
+P1, P2 and P4 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
 
 ## Decisions
 
@@ -14,7 +14,7 @@ P1 and P2 are built. Items marked "to prove" are assumptions that the named PR m
 | Claude tools | An MCP server mounted in the API | Claude Code already runs the agent loop, so CodeGate only supplies tools |
 | Job queue | A Postgres table claimed with `FOR UPDATE SKIP LOCKED` | Avoids Redis and Kafka |
 | Search | Postgres full-text search plus pgvector | Permissions and content stay in one database, so one query applies both |
-| GitHub sync | Poll the GitHub API | Outbound calls work from a laptop. Webhooks need a public URL |
+| Change history | Read from the local git clone with `codegate sync` | Needs no token, no polling and no public URL, and works for any git host |
 | LiteLLM logs | LiteLLM posts batches to the CodeGate API, which writes to ClickHouse | LiteLLM callbacks that run inside the proxy must be Python. Its `generic_api` callback only needs an HTTP endpoint |
 | First language to analyze | TypeScript and JavaScript only | Each language needs its own import resolution, and CodeGate can then analyze itself |
 
@@ -27,14 +27,16 @@ P1 and P2 are built. Items marked "to prove" are assumptions that the named PR m
      └────────► CodeGate API ──► ClickHouse ◄── Grafana
                     │                ▲
                     ▼                │ cost per branch
- Postgres ◄──── CodeGate workers ────┘ ──► GitHub API (polling)
- assets, grants,    ▲
- PRs, jobs          └── consistent hashing picks the preferred worker
+ Postgres ◄──── CodeGate workers ────┘
+ changes, assets,   ▲
+ grants, jobs       └── consistent hashing picks the preferred worker
+
+ Laptop: `codegate sync` ──► git history ──► CodeGate API
 
  GitHub Actions runner: `codegate analyze` ──► PR comment
 ```
 
-ClickHouse holds append-only request rows. Postgres holds everything that changes. The analyzer needs neither, so it runs in CI while the laptop is off.
+ClickHouse holds append-only request rows. Postgres holds everything that changes. The analyzer needs neither, so it runs in CI while the laptop is off. Workers arrive in P7.
 
 ## Folder structure
 
@@ -45,13 +47,14 @@ CodeGate/
   Dockerfile                 one image: api, worker and analyze commands
   package.json, tsconfig.json
   bin/cg-claude              starts Claude Code with the proxy URL and repo headers
+  bin/codegate               analyze, sync and changes commands
   infra/
     litellm/                 config.yaml
     clickhouse/init.sql
     grafana/                 provisioned datasource and dashboards
   src/
     analyzer/                diff, parse, graph, rules, report
-    rework/                  scoring, GitHub poller
+    rework/                  git history, scoring, REST routes
     assets/                  search, versions, compliance
     api/                     log ingest, REST routes, MCP tools, auth
     mock-provider/           fake Anthropic API for local use
@@ -71,8 +74,9 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 **Analyzer `ImpactReport`.** `base_sha, head_sha, changed_symbols, impacted (kind, name, path, confidence), rule_violations, unresolved_imports, partly_parsed`. The JSON is the source, and the Markdown comment is rendered from it.
 
 **Postgres.**
-- `pull_requests (repo, number, branch, opened_at, merged_at)`
-- `file_changes (repo, sha, path, committed_at, ai_assisted, is_revert)`
+- `repos (repo, synced_at)`
+- `changes (repo, sha, title, branch, landed_at, ai_assisted, commits, reverts)`
+- `change_files (repo, sha, path, added, rewritten)`
 - `assets (id, kind, name, current_version)`
 - `asset_versions (asset_id, version, content, sha256, created_by)`, never updated in place
 - `chunks (asset_id, version, text, tsv, embedding)`
@@ -86,13 +90,13 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 3. The PR opens. GitHub Actions runs `codegate analyze --base <sha> --head <sha>`.
 4. The analyzer finds changed symbols with Tree-sitter, walks the reverse import and call graph, checks import rules, and looks for undeclared packages.
 5. The job creates or updates one PR comment, found by a hidden marker. A rerun edits the same comment.
-6. A worker polls GitHub and stores the PR and its commits. It joins AI cost on repo and branch.
-7. For 14 days after the merge, the worker records reverts and new commits that touch the same files. It then closes that PR's rework result.
+6. After the merge, `codegate sync` reads the main branch from local git and sends each change to the API. A request counts towards the next merge of its branch.
+7. For 14 days after a change lands, each sync updates how many of its lines were rewritten and whether it was reverted. Then its result is closed.
 
 Two limits follow from this flow:
 
 - **A new PR has no rework result.** Its comment can only show the history of the files it touches. The PR's own result exists 14 days after the merge.
-- **The CI job cannot reach a laptop.** The Actions comment contains impact only. The worker adds cost and rework history to that comment when the stack is running.
+- **The CI job cannot reach a laptop.** The Actions comment contains impact only. Run `codegate analyze` on the laptop to see cost and past rework too.
 
 ## Data flow B: a permission-aware query
 
@@ -170,7 +174,7 @@ Known limits:
 - A route is reported as written in its file, so `POST /` on a router mounted at `/battle` is not joined into `POST /battle`.
 - `router.route('/x').get(handler)` counts as part of the router, not as an endpoint.
 - Changing an imported JSON file, or a top-level statement such as `Object.assign(config, ...)`, does not reach the importers.
-- `bin/cg-claude` reads the branch once, at launch. If the branch changes during a session, it warns at exit, and the whole session stays under the first branch. P4 must record session and branch over time before it reports cost per PR.
+- `bin/cg-claude` checks the branch once a second, so a request sent within a second of a switch can count towards the wrong branch.
 - `module.exports` is not followed by name. Its importers are marked "possible".
 - Impacted services are not reported yet, because nothing in a repo says which files form a service.
 
@@ -189,16 +193,31 @@ Use the `pull_request` trigger. Do not check out PR code under `pull_request_tar
 
 ### P4. Track rework over 14 days
 
-- [ ] Depends on: P2
-- [ ] Files: `docker-compose.yml`, `src/{rework,api,db,worker}/`
-- [ ] Build: Postgres, the REST routes, one polling worker, and the rework calculation
-- [ ] Result: `GET /repos/{repo}/prs/{number}/risk`, and a Grafana panel of cost per PR
-- [ ] Unit: day 13 counts, day 15 does not, a revert counts once, and a branch name reused by a later PR does not mix costs
-- [ ] Live: poll one repo twice. Row counts do not change the second time
-- [ ] Live: kill the worker during a poll and restart it. The result equals a clean run
-- [ ] Perf: time to poll 100 merged PRs, and GitHub API calls used. Fails above 500 calls
+- [x] Depends on: P2
+- [x] Files: `docker-compose.yml`, `src/{rework,api,db}/`, `bin/codegate`
+- [x] Build: Postgres, the REST routes, `codegate sync`, `codegate changes` and the rework calculation
+- [x] Result: each change on main with its rework and AI cost, and the past rework of touched files in the impact report
+- [x] Unit: day 13 counts, day 15 does not, a moved file is not a rewrite, and a revert counts once
+- [x] Live: record one history twice. The answers are identical
+- [x] Live: a branch name reused by a later merge does not mix costs
+- [x] Live: stop Postgres. The API answers 503 and still records AI cost
+- [x] Perf: time to sync 100 changes. Fails above 30 s
 
-Show the risk as separate signals: number of impacted endpoints, rule violations, unresolved imports, and past rework of the touched files. Do not combine them into one number until there is data to fit it. "AI-assisted" comes from commit trailers such as `Co-Authored-By`, which people can omit. Any link between spend and rework is a correlation, and PR size affects both.
+Rework is the share of a change's added lines that were rewritten or deleted within 14 days, read from `git blame`. A change is one step of the main branch, so a merge counts once with everything it brought in. Lockfiles do not count.
+
+What P4 showed:
+- Counting later changes to the same file said nothing useful. In one real repo, 31 of 32 changes to the README had a follow-up. Counting rewritten lines separates real rework from additions.
+- 494 changes from 90 days of the public trpc repo sync in 5.8 s (3 runs, 5.75 to 5.93 s).
+- Reading local git needs no token, no polling worker and no webhook. A sync replaces the recorded history in one transaction, so a repeated sync or a rewritten history is safe.
+
+Known limits:
+- The branch name comes from the merge message. A squash merge or a fast-forward has none, so that change shows no AI cost.
+- "AI-assisted" comes from commit trailers such as `Co-Authored-By`. People can leave them out.
+- Rework is measured on the day of the sync. Run it again to update open windows.
+- A sync keeps only the days it was asked for, 90 by default.
+- ClickHouse being down and a branch with no requests both show as no cost. The API log tells them apart.
+
+The impact report shows separate signals: impacted endpoints, rule violations, unresolved imports, and past rework of the touched files. Do not combine them into one number until there is data to fit it. Any link between spend and rework is a correlation, and the size of a change affects both.
 
 ### P5. Store assets with permissions
 

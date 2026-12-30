@@ -3,26 +3,16 @@ import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { attributionHeader, REPO_ROOT_ARGS, repoName, repoRoot } from '../src/attribution.ts'
+import { callApi } from '../src/client.ts'
 
 const CHECK_BRANCH_MS = 1_000
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? ''
 const currentBranch = async () => (await promisify(execFile)('git', ['branch', '--show-current'])).stdout.trim()
 
-const apiUrl = process.env.CODEGATE_API_URL ?? 'http://127.0.0.1:8080'
 const launch = randomUUID()
 const repo = repoName(repoRoot(git('rev-parse', ...REPO_ROOT_ARGS) || process.cwd()), git('remote', 'get-url', 'origin'))
 let branch = git('branch', '--show-current')
 let unsent = []
-
-async function send(item) {
-  const response = await fetch(`${apiUrl}/ingest/branch-switch`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${process.env.INGEST_TOKEN ?? 'ingest-local'}`, 'content-type': 'application/json' },
-    body: JSON.stringify(item),
-    signal: AbortSignal.timeout(3_000),
-  })
-  if (!response.ok) throw new Error(`the API answered ${response.status}`)
-}
 
 async function recordBranch() {
   try {
@@ -32,7 +22,7 @@ async function recordBranch() {
       unsent.push({ launch_id: launch, at: new Date().toISOString(), branch })
     }
     while (unsent.length > 0) {
-      await send(unsent[0])
+      await callApi('POST', '/ingest/branch-switch', { body: unsent[0], timeoutMs: 3_000 })
       unsent.shift()
     }
   } catch {

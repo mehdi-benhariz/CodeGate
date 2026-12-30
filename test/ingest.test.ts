@@ -13,7 +13,9 @@ async function ingest(payload: unknown, options: { token?: string; addRequests?:
     usage: {
       addRequests: options.addRequests ?? (async (rows) => void stored.push(...rows)),
       addBranchSwitch: async () => {},
+      costOfLandings: async () => new Map(),
     },
+    changes: { replaceAll: async () => {}, list: async () => undefined },
   })
   const response = await app.inject({
     method: 'POST',

@@ -1,16 +1,25 @@
 import { timingSafeEqual } from 'node:crypto'
+import swagger from '@fastify/swagger'
 import Fastify, { type FastifyInstance } from 'fastify'
+import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
 import { BranchSwitch } from './branch-switch.ts'
 import type { UsageStore } from './clickhouse.ts'
+import { reworkRoutes } from '../rework/routes.ts'
+import type { ChangeStore } from '../rework/store.ts'
 import { parseBatch } from './llm-request.ts'
 
-export type ServerDeps = { ingestToken: string; usage: UsageStore; logger?: boolean }
+export type ServerDeps = { ingestToken: string; usage: UsageStore; changes: ChangeStore; logger?: boolean }
 
-export function buildServer({ ingestToken, usage, logger = false }: ServerDeps): FastifyInstance {
+export function buildServer({ ingestToken, usage, changes, logger = false }: ServerDeps): FastifyInstance {
   const app = Fastify({ logger, bodyLimit: 32 * 1024 * 1024 })
   const expected = Buffer.from(`Bearer ${ingestToken}`)
 
+  app.setValidatorCompiler(validatorCompiler)
+  app.setSerializerCompiler(serializerCompiler)
+  app.register(swagger, { openapi: { info: { title: 'CodeGate', version: '0.1.0' } }, transform: jsonSchemaTransform })
+
   app.get('/healthz', { logLevel: 'warn' }, async () => ({ ok: true }))
+  app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger())
 
   app.register(async (secured) => {
     secured.addHook('onRequest', async (request, reply) => {
@@ -48,6 +57,8 @@ export function buildServer({ ingestToken, usage, logger = false }: ServerDeps):
       }
       return reply.code(204).send()
     })
+
+    reworkRoutes(secured, changes, usage)
   })
 
   return app

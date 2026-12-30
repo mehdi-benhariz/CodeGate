@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { renderMarkdown } from '../src/analyzer/report.ts'
-import { analyzeChange, impacted, withRepo } from './repo.ts'
+import type { PastRework } from '../src/rework/past-rework.ts'
+import { analyzeCommits } from '../src/analyzer/run.ts'
+import { analyzeChange, impacted, withEmptyRepo, withRepo } from './repo.ts'
 
 test('follows a change through a re-export and a path alias to the endpoint and test that use it', async () => {
   const report = await analyzeChange(
@@ -195,13 +197,23 @@ test('reads the branch name that cost is recorded under', async () => {
   assert.deepEqual(names, ['feature', 'main', ''])
 })
 
-test('the Markdown names the affected endpoint, the reason and the cost', async () => {
+test('the Markdown names the affected endpoint, the reason, the cost and the past rework', async () => {
   const report = await analyzeChange(
     { 'a.ts': 'export const a = 1', 'app.ts': "import { a } from './a'\napp.get('/x', () => a)" },
     { 'a.ts': 'export const a = 2' },
   )
-  const markdown = renderMarkdown(report, { kind: 'known', cost_usd: 0.0026, requests: 2, unpriced: 1 })
+  const past: PastRework = { kind: 'known', files: [{ path: 'a.ts', changes: 3, lines_added: 20, lines_rewritten: 8, reverted: 1 }] }
+  const markdown = renderMarkdown(report, { kind: 'known', cost_usd: 0.0026, requests: 2, unpriced: 1 }, past)
   assert.match(markdown, /- \*\*likely\*\* `GET \/x` in `app\.ts`, through `a`/)
   assert.match(markdown, /\$0\.0026 over 2 requests, proxied traffic only\. 1 request had no known price\./)
-  assert.equal(markdown, renderMarkdown(report, { kind: 'known', cost_usd: 0.0026, requests: 2, unpriced: 1 }))
+  assert.match(markdown, /- `a\.ts`: 8 of 20 added lines rewritten within 14 days, over 3 changes, 1 reverted/)
+  assert.equal(markdown, renderMarkdown(report, { kind: 'known', cost_usd: 0.0026, requests: 2, unpriced: 1 }, past))
 })
+
+test('says so when the two branches share no history', () =>
+  withEmptyRepo(async (repo) => {
+    repo.commit({ 'a.ts': '1' })
+    repo.git('switch', '-q', '--orphan', 'other')
+    repo.commit({ 'a.ts': '2' })
+    await assert.rejects(analyzeCommits(repo.read, 'main', 'other'), /share no history/)
+  }))

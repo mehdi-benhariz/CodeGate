@@ -5,26 +5,53 @@ import { createGit } from '../src/analyzer/git.ts'
 import { renderMarkdown } from '../src/analyzer/report.ts'
 import { analyzeCommits } from '../src/analyzer/run.ts'
 import { repoName } from '../src/attribution.ts'
+import { callApi, reasonOf } from '../src/client.ts'
+import { pastRework } from '../src/rework/past-rework.ts'
+import { readChanges } from '../src/rework/read-changes.ts'
+import { changesTable } from '../src/rework/table.ts'
 
-const usage = 'Usage: codegate analyze [--repo .] [--base main] [--head HEAD] [--json]'
+const usage = `Usage:
+  codegate analyze [--repo .] [--base main] [--head HEAD] [--json]   report what a branch affects
+  codegate sync    [--repo .] [--branch main] [--days 90]            record the history of a branch
+  codegate changes [--repo .] [--json]                               list recorded changes with rework and AI cost`
+
+const string = (value) => ({ type: 'string', default: value })
+const json = { type: 'boolean', default: false }
+
+const commands = {
+  analyze: {
+    options: { base: string('main'), head: string('HEAD'), json },
+    async run(git, repo, { base, head, json }) {
+      const report = await analyzeCommits(git, base, head)
+      if (json) return JSON.stringify(report, null, 2)
+      return renderMarkdown(report, ...(await Promise.all([branchCost(repo, git.branch(head)), pastRework(repo, report.changed_files)])))
+    },
+  },
+  sync: {
+    options: { branch: string('main'), days: string('90') },
+    async run(git, repo, { branch, days }) {
+      if (!/^[1-9]\d*$/.test(days)) throw new Error(`--days must be a whole number above 0, not "${days}"`)
+      const changes = await readChanges(git, git.commit(branch), Number(days))
+      await callApi('PUT', `/repos/${encodeURIComponent(repo)}/changes`, { body: changes })
+      return `Recorded ${changes.length} changes of ${repo} from the last ${days} days.`
+    },
+  },
+  changes: {
+    options: { json },
+    async run(git, repo, { json }) {
+      const changes = await callApi('GET', `/repos/${encodeURIComponent(repo)}/changes`)
+      return json ? JSON.stringify(changes, null, 2) : changesTable(changes)
+    },
+  },
+}
 
 try {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    options: {
-      repo: { type: 'string', default: '.' },
-      base: { type: 'string', default: 'main' },
-      head: { type: 'string', default: 'HEAD' },
-      json: { type: 'boolean', default: false },
-    },
-  })
-  if (positionals.join(' ') !== 'analyze') throw new Error(usage)
-
+  const command = Object.hasOwn(commands, process.argv[2] ?? '') ? commands[process.argv[2]] : undefined
+  if (!command) throw new Error(usage)
+  const { values } = parseArgs({ args: process.argv.slice(3), options: { repo: string('.'), ...command.options } })
   const git = createGit(values.repo)
-  const report = await analyzeCommits(git, values.base, values.head)
-  if (values.json) console.log(JSON.stringify(report, null, 2))
-  else console.log(renderMarkdown(report, await branchCost(repoName(git.root(), git.remote()), git.branch(values.head))))
+  console.log(await command.run(git, repoName(git.root(), git.remote()), values))
 } catch (err) {
-  console.error(`codegate: ${err.message}`)
+  console.error(`codegate: ${reasonOf(err)}`)
   process.exitCode = 1
 }
