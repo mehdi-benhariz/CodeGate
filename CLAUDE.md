@@ -6,7 +6,7 @@ Engineering rules for this repo, adapted from Lauren Tan's (@poteto) pstack prin
 
 CodeGate tracks AI coding cost and code impact. The design and the next steps are in `docs/plan.md`.
 
-Node 24 runs the TypeScript directly, so there is no build step. Use only erasable syntax (no enums, no parameter properties) and write `.ts` in imports.
+Node 24 runs the TypeScript directly, so there is no build step. Write `.ts` in imports.
 
 - `npm ci --ignore-scripts` installs dependencies.
 - `make up` builds and starts the stack. `make down` stops it and keeps the data.
@@ -17,8 +17,6 @@ Node 24 runs the TypeScript directly, so there is no build step. Use only erasab
 - `bin/codegate sync --repo <path>` records the last 90 days of `main` with its rework. `bin/codegate changes --repo <path>` lists them with their AI cost. Both need the stack.
 
 Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.
-
-Entry points: `src/api/main.ts` (log ingest), `src/analyzer/run.ts` (impact analysis), `src/mock-provider/main.ts` (fake Anthropic API).
 
 `make up` runs `infra/clickhouse/init.sql` every time, so each statement in it must be safe to repeat. For Postgres, add a new numbered file to `src/db/migrations/` and never edit an applied one.
 
@@ -64,7 +62,7 @@ Never add a command here before it has run successfully.
 ## Working autonomously
 
 - Proceed on reversible work and show the result. Ask before anything irreversible, such as deleting data, force-pushing, publishing or deploying.
-- Send bulk reading to subagents and keep summaries in the main thread.
+- Use a subagent for large, independent reading, such as an investigation across many files, and keep its summary in the main thread. Do reads, searches and checks that take a handful of tool calls directly.
 - Give each parallel writer its own worktree.
 - Don't automate a loop until its output is reliably good by hand.
 
