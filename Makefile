@@ -1,4 +1,4 @@
-.PHONY: up migrate down test live logs
+.PHONY: up migrate down seed user test test-db live logs
 
 up:
 	docker compose up -d --wait clickhouse
@@ -10,12 +10,25 @@ up:
 migrate:
 	docker compose exec -T clickhouse clickhouse-client -u codegate --password "$${CLICKHOUSE_PASSWORD:-codegate-local}" --multiquery < infra/clickhouse/init.sql
 
+# Adds two demo users and three assets. Safe to repeat.
+seed:
+	docker compose run --rm --no-deps migrate node src/db/admin.ts seed
+
+# make user NAME=sam TEAMS=payments,web
+user:
+	@docker compose run --rm --no-deps migrate node src/db/admin.ts user "$(NAME)" "$(TEAMS)"
+
 down:
 	docker compose down
 
 test:
 	npm run typecheck
 	npm test
+
+# Uses a temporary database on the running Postgres.
+test-db:
+	node --test test-db/assets.ts
+	node test-db/search-speed.ts
 
 live:
 	node scripts/live.ts

@@ -26,6 +26,7 @@ function setup(over: { changes?: Partial<ChangeStore>; costOfLandings?: UsageSto
       addBranchSwitch: async () => {},
       costOfLandings: over.costOfLandings ?? (async () => new Map([['a'.repeat(40), { usd: 0.5, requests: 3, unpriced: 1 }]])),
     },
+    assets: { asUser: async () => assert.fail('not used here') },
     changes: { replaceAll: async (repo, changes) => void repos.set(repo, changes), list: async (repo) => repos.get(repo), ...over.changes },
   })
   return async (method: 'GET' | 'PUT', url: string, payload?: unknown, token = 'right') => {
@@ -72,4 +73,26 @@ test('an unknown repo, a bad token, bad data and a storage failure each get thei
     assert.equal(response.status, 503)
     assert.doesNotMatch(JSON.stringify(response.body), /password/)
   }
+})
+
+test('the OpenAPI document lists every route a client can call', async () => {
+  const app = buildServer({
+    ingestToken: 'right',
+    usage: { addRequests: async () => {}, addBranchSwitch: async () => {}, costOfLandings: async () => new Map() },
+    changes: { replaceAll: async () => {}, list: async () => undefined },
+    assets: { asUser: async () => assert.fail('not used here') },
+  })
+  const { paths } = (await app.inject('/openapi.json')).json()
+  assert.deepEqual(Object.keys(paths).sort(), [
+    '/assets',
+    '/assets/{id}',
+    '/assets/{id}/shares/{team}',
+    '/assets/{id}/versions',
+    '/assets/{id}/versions/{version}',
+    '/healthz',
+    '/ingest/branch-switch',
+    '/ingest/litellm',
+    '/repos/{repo}/changes',
+    '/repos/{repo}/files',
+  ])
 })

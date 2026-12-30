@@ -2,7 +2,7 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1, P2 and P4 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
+P1, P2, P4 and P5 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
 
 ## Decisions
 
@@ -77,9 +77,10 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 - `repos (repo, synced_at)`
 - `changes (repo, sha, title, branch, landed_at, ai_assisted, commits, reverts)`
 - `change_files (repo, sha, path, added, rewritten)`
-- `assets (id, kind, name, current_version)`
-- `asset_versions (asset_id, version, content, sha256, created_by)`, never updated in place
-- `chunks (asset_id, version, text, tsv, embedding)`
+- `users (id, token_hash)`, `teams (id)`, `memberships (user_id, team_id)`
+- `assets (id, team_id, kind, name, current_version)`
+- `asset_versions (asset_id, version, content, sha256, created_by, created_at)`, never updated in place
+- `chunks (asset_id, position, text, tsv)`, only for the current version. P6 adds `embedding`
 - `grants (asset_id, team_id, role)`
 - `jobs (id, kind, shard_key, dedupe_key, state, owner, lease_until)`
 
@@ -221,12 +222,26 @@ The impact report shows separate signals: impacted endpoints, rule violations, u
 
 ### P5. Store assets with permissions
 
-- [ ] Depends on: P4
-- [ ] Files: `src/{assets,api,db}/`
-- [ ] Build: tokens, teams, grants, versioned assets, row-level security and full-text search
-- [ ] Unit: for every read route, a user without a grant gets the same response as for an asset that does not exist
-- [ ] Live: two seeded users run the same search and get different results. Remove a grant, and the next search omits the asset
-- [ ] Perf: search p95 over 10,000 chunks. Fails above 100 ms
+- [x] Depends on: P4
+- [x] Files: `src/{assets,api,db}/`, `test-db/`
+- [x] Build: users with tokens, teams, shares, versioned assets, row-level security and full-text search
+- [x] Unit: for every asset route, a user without a share gets the same response as for an asset that does not exist
+- [x] Unit: of ten updates with the same `expected_version`, one succeeds and nine get a conflict
+- [x] Live: two seeded users run the same search and get different results. Remove a share, and the next search omits the asset
+- [x] Perf: search p95 over 10,000 chunks. Fails above 100 ms
+
+An asset belongs to one team. Its members can edit and share it. A share gives another team the viewer or editor role, and only the owning team can share, so access does not spread further.
+
+Postgres enforces the permissions. The API connects as `codegate_api`, which owns no tables and cannot read users, teams or tokens. A separate `migrate` container holds the owner password and exits before the API starts.
+
+What P5 showed:
+- Search p95 was 38 ms over 10,000 chunks of about 1,000 characters (300 searches, one run, caller can read half of them).
+- Under row-level security, Postgres read every chunk for each search. The full-text operator is not marked leakproof, so Postgres checks permissions first and cannot start from a text index. Search time therefore grows with the number of chunks, and no text index was added.
+
+Known limits:
+- Search uses English word forms, and every word of the query must match. P6 measures whether that is good enough for questions.
+- There is no route to rename or delete an asset.
+- The ingest token still protects cost and change history. Those are not split by user.
 
 ### P6. Let Claude search and update assets
 

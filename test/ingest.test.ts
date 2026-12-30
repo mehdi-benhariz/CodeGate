@@ -15,6 +15,7 @@ async function ingest(payload: unknown, options: { token?: string; addRequests?:
       addBranchSwitch: async () => {},
       costOfLandings: async () => new Map(),
     },
+    assets: { asUser: async () => assert.fail('not used here') },
     changes: { replaceAll: async () => {}, list: async () => undefined },
   })
   const response = await app.inject({
