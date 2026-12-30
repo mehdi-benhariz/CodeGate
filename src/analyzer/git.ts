@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { REPO_ROOT_ARGS, repoRoot } from '../attribution.ts'
 
 export type TreeEntry = { path: string; blob: string; size: number }
 
@@ -19,7 +20,7 @@ export function createGit(repo: string) {
   }
 
   return {
-    root: () => text(['rev-parse', '--show-toplevel']),
+    root: () => repoRoot(text(['rev-parse', ...REPO_ROOT_ARGS])),
     remote: () => optional(['remote', 'get-url', 'origin']),
     branch: (ref: string) => optional(['rev-parse', '--abbrev-ref', ref]).replace(/^(HEAD$|origin\/)/, ''),
     commit: (ref: string) => {

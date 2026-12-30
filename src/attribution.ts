@@ -1,11 +1,24 @@
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
+
+// The common directory is shared by all worktrees of a repo, so they get one name.
+export const REPO_ROOT_ARGS = ['--path-format=absolute', '--git-common-dir']
+
+export function repoRoot(commonDir: string): string {
+  return basename(commonDir) === '.git' ? dirname(commonDir) : commonDir.replace(/\.git$/, '')
+}
 
 export function repoName(root: string, remote: string): string {
   return repoFromRemote(remote) ?? basename(root)
 }
 
 export function repoFromRemote(remote: string): string | undefined {
-  return remote.trim().match(/[/:]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]
+  const path = remote
+    .trim()
+    .replace(/^[a-z][a-z+]*:\/\/[^/]*\//i, '')
+    .replace(/^[^/]*:/, '')
+    .replace(/\/$/, '')
+    .replace(/\.git$/, '')
+  return path.split('/').filter(Boolean).slice(-2).join('/') || undefined
 }
 
 export function attributionHeader(repo: string, branch: string): string {

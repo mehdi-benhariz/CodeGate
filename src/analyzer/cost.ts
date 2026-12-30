@@ -6,6 +6,7 @@ const Result = z.object({
 })
 
 export async function branchCost(repo: string, branch: string): Promise<BranchCost> {
+  if (!branch) return { kind: 'unavailable', reason: 'no branch name for this commit' }
   const url = new URL(process.env.CLICKHOUSE_URL ?? 'http://127.0.0.1:8123')
   url.searchParams.set('param_repo', repo)
   url.searchParams.set('param_branch', branch)

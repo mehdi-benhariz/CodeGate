@@ -25,7 +25,7 @@ export type ModuleFacts = {
   starExports: string[]
   sideEffectImports: string[]
   specifiers: Set<string>
-  hasSyntaxError: boolean
+  parsed: 'fully' | 'partly' | 'failed'
 }
 
 type Draft = {
@@ -46,6 +46,16 @@ const NAMES = new Set(['identifier', 'type_identifier', 'shorthand_property_iden
 const grammar = (name: string) =>
   Language.load(fileURLToPath(import.meta.resolve(`tree-sitter-typescript/tree-sitter-${name}.wasm`)))
 
+const emptyModule = (): ModuleFacts => ({
+  symbols: new Map(),
+  imports: new Map(),
+  exports: new Map(),
+  starExports: [],
+  sideEffectImports: [],
+  specifiers: new Set(),
+  parsed: 'failed',
+})
+
 export async function createParser(): Promise<(path: string, source: string) => ModuleFacts> {
   await Parser.init()
   const [typescript, tsx] = await Promise.all([grammar('typescript'), grammar('tsx')])
@@ -56,26 +66,36 @@ export async function createParser(): Promise<(path: string, source: string) => 
     if (!tree) throw new Error(`Tree-sitter returned no tree for ${path}`)
     try {
       return readModule(tree.rootNode)
+    } catch (err) {
+      // A generated file can nest deeper than the call stack allows.
+      if (err instanceof RangeError) return emptyModule()
+      throw err
     } finally {
       tree.delete()
     }
   }
 }
 
+const isHtmlTag = (node: Node): boolean =>
+  /^jsx_(opening|closing|self_closing)_element$/.test(node.parent?.type ?? '') && /^[a-z]/.test(node.text)
+
+// JSX drops the line breaks and the indentation around text.
+const renderedJsxText = (text: string): string =>
+  text
+    .split('\n')
+    .map((line, i, lines) => {
+      const start = i > 0 ? line.trimStart() : line
+      return i < lines.length - 1 ? start.trimEnd() : start
+    })
+    .filter(Boolean)
+    .join(' ')
+
 const children = (node: Node): Node[] => node.children.filter((child) => child !== null)
 const stringValue = (node: Node | null | undefined): string | undefined =>
   node?.type === 'string' ? node.text.slice(1, -1) : undefined
 
 function readModule(root: Node): ModuleFacts {
-  const facts: ModuleFacts = {
-    symbols: new Map(),
-    imports: new Map(),
-    exports: new Map(),
-    starExports: [],
-    sideEffectImports: [],
-    specifiers: new Set(),
-    hasSyntaxError: root.hasError,
-  }
+  const facts: ModuleFacts = { ...emptyModule(), parsed: root.hasError ? 'partly' : 'fully' }
   const drafts = new Map<string, Draft>()
   const routers = new Set<string>()
 
@@ -92,8 +112,10 @@ function readModule(root: Node): ModuleFacts {
     if (node.type === 'comment') return
     switch (node.type) {
       case 'call_expression': {
-        const endpoint = endpointName(node, routers)
-        if (endpoint) {
+        const route = endpointName(node, routers)
+        if (route) {
+          const taken = drafts.get(route)
+          const endpoint = taken && taken.parent?.name !== owner ? `${route} (${owner})` : route
           const nested = draftFor(endpoint, 'endpoint', { name: owner, draft })
           walk(node.childForFieldName('function')!, owner, draft)
           for (const field of ['type_arguments', 'arguments']) {
@@ -117,7 +139,7 @@ function readModule(root: Node): ModuleFacts {
         const member = node.childForFieldName('property') ?? node.childForFieldName('name')
         if (object?.type === 'identifier' && member) {
           draft.names.push({ name: object.text, member: member.text })
-          draft.tokens.push(object.text, '.', member.text)
+          draft.tokens.push(...children(node).map((child) => child.text))
           return
         }
         break
@@ -129,11 +151,23 @@ function readModule(root: Node): ModuleFacts {
         return walkBinding(node, 'name', owner, draft)
       }
       case 'function_declaration':
+      case 'function_expression':
+      case 'generator_function':
+      case 'generator_function_declaration':
+      case 'function_signature':
+      case 'class':
       case 'class_declaration':
+      case 'abstract_class_declaration':
+      case 'interface_declaration':
+      case 'type_alias_declaration':
+      case 'enum_declaration':
       case 'type_parameter':
+      case 'index_signature':
+      case 'mapped_type_clause':
         return walkBinding(node, 'name', owner, draft)
       case 'required_parameter':
       case 'optional_parameter':
+        if (!node.childForFieldName('pattern')) return walkBinding(node, 'name', owner, draft)
         return walkBinding(node, 'pattern', owner, draft)
       case 'arrow_function':
       case 'catch_clause':
@@ -141,9 +175,9 @@ function readModule(root: Node): ModuleFacts {
       case 'for_in_statement':
         return walkBinding(node, 'left', owner, draft)
     }
-    if (NAMES.has(node.type)) draft.names.push({ name: node.text })
+    if (NAMES.has(node.type) && !isHtmlTag(node)) draft.names.push({ name: node.text })
     if (node.childCount === 0) {
-      const text = node.text.trim()
+      const text = node.type === 'jsx_text' ? renderedJsxText(node.text) : node.text
       if (text) draft.tokens.push(text)
       return
     }
@@ -261,7 +295,11 @@ function readModule(root: Node): ModuleFacts {
     const isDefault = children(node).some((child) => child.type === 'default')
     const declaration = node.childForFieldName('declaration')
     if (declaration) {
-      for (const name of declare(declaration)) facts.exports.set(isDefault ? 'default' : name, { local: name })
+      const decorators = children(node).filter((child) => child.type === 'decorator')
+      for (const name of declare(declaration)) {
+        for (const decorator of decorators) walk(decorator, name, draftFor(name, 'symbol'))
+        facts.exports.set(isDefault ? 'default' : name, { local: name })
+      }
       return
     }
     const value = node.childForFieldName('value')

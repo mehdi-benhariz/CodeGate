@@ -15,6 +15,12 @@ test('reads owner and name from every common remote form', () => {
   assert.equal(repoFromRemote(''), undefined)
 })
 
+test('never puts credentials from a remote URL into the repo name', () => {
+  assert.equal(repoFromRemote('https://user:TOKEN@host.example/pay.git'), 'pay')
+  assert.equal(repoFromRemote('https://TOKEN@host.example/acme/pay.git'), 'acme/pay')
+  assert.equal(repoFromRemote('git@host.example:pay.git'), 'pay')
+})
+
 test('header survives branch names with commas, quotes and accents', () => {
   const header = attributionHeader('acme/pay', 'feat/a,b"é')
   const [name, value] = header.split(/: (.*)/s)

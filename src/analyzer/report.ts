@@ -56,7 +56,7 @@ export function renderMarkdown(report: ImpactReport, cost: BranchCost): string {
     ...section('Other affected code', other.map(impactLine)),
     ...section('Changed symbols', report.changed_symbols.map((symbol) => `- ${symbol.change} ${label(symbol.name)} in ${code(symbol.path)}`)),
     '',
-    '"Likely" means every step from the change is a direct reference. "Possible" means at least one step is a guess. ' +
+    '"Relinked" means the code is unchanged but a name it uses now leads elsewhere. "Likely" means every step from the change is a direct reference. "Possible" means at least one step is a guess. ' +
       'Calls through interfaces, callbacks and computed properties can be missed.',
     '',
   ].join('\n')

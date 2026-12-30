@@ -161,12 +161,16 @@ What P1 showed:
 Tree-sitter parses syntax and does not resolve names. Calls through interfaces, callbacks and computed properties will be missed, so each impact carries a confidence. The TypeScript compiler API would resolve more, but it handles only TypeScript and JavaScript. An import can be valid without a `package.json` entry, as with workspace packages and Node built-ins, so the report says "unresolved" and never "fake".
 
 What P2 showed:
+- An independent review found 8 wrong results that the tests and the compiler comparison had missed. The worst: a branch that only pointed an import at different code reported no change. The report now lists such symbols as "relinked". Each finding has a test in `test/analyzer-review.test.ts`.
 - The analyzer's links were compared with the TypeScript compiler's own symbol resolution on three local repos with 296 source files. One real link was missed: two browser scripts that share a function through HTML script tags.
 - Reading reports by hand found what the compiler comparison could not. A route registered with `app.post(...)` in its own statement must count as part of `app`, or tests that import `app` are missed.
-- A 1,342-file repo takes 1.8 s (5 runs, 1.75 to 1.81 s). Parsing takes most of that time.
+- A 1,342-file repo takes 2.5 s (5 runs, 2.47 to 2.53 s). Parsing takes most of that time.
 
 Known limits:
 - A route is reported as written in its file, so `POST /` on a router mounted at `/battle` is not joined into `POST /battle`.
+- `router.route('/x').get(handler)` counts as part of the router, not as an endpoint.
+- Changing an imported JSON file, or a top-level statement such as `Object.assign(config, ...)`, does not reach the importers.
+- `bin/cg-claude` reads the branch once, at launch. If the branch changes during a session, it warns at exit, and the whole session stays under the first branch. P4 must record session and branch over time before it reports cost per PR.
 - `module.exports` is not followed by name. Its importers are marked "possible".
 - Impacted services are not reported yet, because nothing in a repo says which files form a service.
 

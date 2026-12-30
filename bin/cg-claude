@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process'
-import { attributionHeader, repoName } from '../src/attribution.ts'
+import { attributionHeader, REPO_ROOT_ARGS, repoName, repoRoot } from '../src/attribution.ts'
 
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? ''
 
-const repo = repoName(git('rev-parse', '--show-toplevel') || process.cwd(), git('remote', 'get-url', 'origin'))
+const repo = repoName(repoRoot(git('rev-parse', ...REPO_ROOT_ARGS) || process.cwd()), git('remote', 'get-url', 'origin'))
 const branch = git('branch', '--show-current')
 
 const child = spawn(process.env.CLAUDE_BIN ?? 'claude', process.argv.slice(2), {
@@ -22,4 +22,10 @@ child.on('error', (err) => {
   console.error(`cg-claude: could not start Claude Code (${err.message}). Set CLAUDE_BIN to its path.`)
   process.exit(127)
 })
-child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 1)))
+child.on('exit', (code, signal) => {
+  const now = git('branch', '--show-current')
+  if (now !== branch) {
+    console.error(`cg-claude: the branch changed from "${branch}" to "${now}". All cost of this session is recorded under "${branch}".`)
+  }
+  process.exit(signal ? 1 : (code ?? 1))
+})

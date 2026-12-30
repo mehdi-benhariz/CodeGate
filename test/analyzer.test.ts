@@ -1,46 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { createGit } from '../src/analyzer/git.ts'
-import type { ImpactReport } from '../src/analyzer/impact.ts'
 import { renderMarkdown } from '../src/analyzer/report.ts'
-import { analyzeCommits } from '../src/analyzer/run.ts'
-
-type Files = Record<string, string | null>
-
-async function withRepo<T>(before: Files, after: Files, use: (git: ReturnType<typeof createGit>) => T | Promise<T>): Promise<T> {
-  const repo = mkdtempSync(join(tmpdir(), 'codegate-'))
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args])
-  const commit = (files: Files) => {
-    for (const [path, content] of Object.entries(files)) {
-      const target = join(repo, path)
-      mkdirSync(dirname(target), { recursive: true })
-      if (content === null) rmSync(target)
-      else writeFileSync(target, content)
-    }
-    git('add', '-A')
-    git('commit', '-q', '--no-verify', '-m', 'change')
-  }
-  try {
-    git('init', '-q', '-b', 'main')
-    commit(before)
-    git('switch', '-q', '-c', 'feature')
-    commit(after)
-    return await use(createGit(repo))
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-}
-
-const analyzeChange = (before: Files, after: Files): Promise<ImpactReport> =>
-  withRepo(before, after, (git) => analyzeCommits(git, 'main', 'feature'))
-
-const impacted = (report: ImpactReport) =>
-  report.impacted.map(({ confidence, kind, name, path }) => `${confidence} ${kind} ${kind === 'test' ? path : `${path}#${name}`}`)
+import { analyzeChange, impacted, withRepo } from './repo.ts'
 
 test('follows a change through a re-export and a path alias to the endpoint and test that use it', async () => {
   const report = await analyzeChange(
@@ -79,13 +40,16 @@ test('a renamed function affects callers that still use the old name', async () 
   assert.deepEqual(impacted(report), ['likely code b.ts#b'])
 })
 
-test('a deleted file affects its importers and leaves an unresolved import only where one is new', async () => {
+test('a deleted file affects its importers and leaves their imports unresolved', async () => {
   const report = await analyzeChange(
     { 'a.ts': 'export const a = 1', 'b.ts': "import { a } from './a'\nexport const b = a" },
     { 'a.ts': null, 'c.ts': "import { x } from './missing'\nexport const c = x" },
   )
   assert.deepEqual(impacted(report), ['likely code b.ts#b'])
-  assert.deepEqual(report.unresolved_imports, [{ path: 'c.ts', specifier: './missing' }])
+  assert.deepEqual(report.unresolved_imports, [
+    { path: 'b.ts', specifier: './a' },
+    { path: 'c.ts', specifier: './missing' },
+  ])
 })
 
 test('an import cycle terminates and reports each side once', async () => {
