@@ -178,10 +178,10 @@ Known limits:
 
 ### P3. Comment on a real GitHub PR
 
-- [ ] Depends on: P2
-- [ ] Files: `.github/workflows/`, `src/analyzer/report.ts`
-- [ ] Build: a workflow that runs the tests and the analyzer, then writes one comment
-- [ ] Unit: rendering the same report twice gives identical Markdown
+- [x] Depends on: P2
+- [x] Files: `.github/workflows/`, `src/github/`, `src/analyzer/report.ts`
+- [x] Build: a workflow that runs the tests and the analyzer, then writes one comment
+- [x] Unit: rendering the same report twice gives identical Markdown
 - [ ] Live: push twice to one PR. It has one comment, which shows the second commit
 - [ ] Perf: total job time. Fails above 2 minutes
 

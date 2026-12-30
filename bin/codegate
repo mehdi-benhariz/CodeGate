@@ -6,7 +6,7 @@ import { renderMarkdown } from '../src/analyzer/report.ts'
 import { analyzeCommits } from '../src/analyzer/run.ts'
 import { repoName } from '../src/attribution.ts'
 
-const usage = 'Usage: codegate analyze [--repo .] [--base main] [--head HEAD] [--json]'
+const usage = 'Usage: codegate analyze [--repo .] [--base main] [--head HEAD] [--json] [--no-cost]'
 
 try {
   const { positionals, values } = parseArgs({
@@ -16,6 +16,7 @@ try {
       base: { type: 'string', default: 'main' },
       head: { type: 'string', default: 'HEAD' },
       json: { type: 'boolean', default: false },
+      'no-cost': { type: 'boolean', default: false },
     },
   })
   if (positionals.join(' ') !== 'analyze') throw new Error(usage)
@@ -23,7 +24,10 @@ try {
   const git = createGit(values.repo)
   const report = await analyzeCommits(git, values.base, values.head)
   if (values.json) console.log(JSON.stringify(report, null, 2))
-  else console.log(renderMarkdown(report, await branchCost(repoName(git.root(), git.remote()), git.branch(values.head))))
+  else {
+    const cost = values['no-cost'] ? undefined : await branchCost(repoName(git.root(), git.remote()), git.branch(values.head))
+    console.log(renderMarkdown(report, cost))
+  }
 } catch (err) {
   console.error(`codegate: ${err.message}`)
   process.exitCode = 1

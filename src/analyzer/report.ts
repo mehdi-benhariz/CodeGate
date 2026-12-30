@@ -28,7 +28,15 @@ function impactLine({ kind, name, path, confidence, via }: Impact): string {
   return `- **${confidence}** ${label(name)}${where}${reason}`
 }
 
-export function renderMarkdown(report: ImpactReport, cost: BranchCost): string {
+function costLines(cost: BranchCost | undefined): string[] {
+  if (!cost) return []
+  if (cost.kind === 'unavailable') return ['', `AI cost for this branch: not available (${cost.reason.split('\n')[0]}).`]
+  const unpriced = cost.unpriced > 0 ? ` ${plural(cost.unpriced, 'request')} had no known price.` : ''
+  const total = `$${cost.cost_usd.toFixed(4)} over ${plural(cost.requests, 'request')}`
+  return ['', `AI cost for this branch: ${total}, proxied traffic only.${unpriced}`]
+}
+
+export function renderMarkdown(report: ImpactReport, cost?: BranchCost): string {
   const of = (kind: Impact['kind']) => report.impacted.filter((impact) => impact.kind === kind)
   const [endpoints, pages, tests, other] = [of('endpoint'), of('page'), of('test'), of('code')]
   const files = new Set(other.map((impact) => impact.path))
@@ -42,11 +50,7 @@ export function renderMarkdown(report: ImpactReport, cost: BranchCost): string {
     '',
     `May affect ${plural(endpoints.length, 'endpoint')}, ${plural(pages.length, 'page')}, ` +
       `${plural(tests.length, 'test file')} and ${plural(other.length, 'other symbol')} in ${plural(files.size, 'file')}.`,
-    '',
-    cost.kind === 'unavailable'
-      ? `AI cost for this branch: not available (${cost.reason.split('\n')[0]}).`
-      : `AI cost for this branch: $${cost.cost_usd.toFixed(4)} over ${plural(cost.requests, 'request')}, proxied traffic only.` +
-        (cost.unpriced > 0 ? ` ${plural(cost.unpriced, 'request')} had no known price.` : ''),
+    ...costLines(cost),
     ...section('Broken import rules', report.rule_violations.map((found) => `- ${code(found.path)} imports ${code(found.imports)}. Rule: ${found.rule}`)),
     ...section('New imports that do not resolve', report.unresolved_imports.map((found) => `- ${code(found.specifier)} in ${code(found.path)}`)),
     ...section('Files the parser could not fully read', report.partly_parsed.map((path) => `- ${code(path)}`)),
