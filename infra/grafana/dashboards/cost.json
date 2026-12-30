@@ -33,7 +33,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT sum(cost_usd) AS cost_usd FROM codegate.llm_requests FINAL WHERE $__timeFilter(ts)"
+          "rawSql": "SELECT sum(cost_usd) AS cost_usd FROM codegate.requests WHERE $__timeFilter(ts)"
         }
       ],
       "fieldConfig": {
@@ -68,7 +68,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT count() AS requests FROM codegate.llm_requests FINAL WHERE $__timeFilter(ts)"
+          "rawSql": "SELECT count() AS requests FROM codegate.requests WHERE $__timeFilter(ts)"
         }
       ],
       "fieldConfig": {
@@ -103,7 +103,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT countIf(status = 'failure') AS failed FROM codegate.llm_requests FINAL WHERE $__timeFilter(ts)"
+          "rawSql": "SELECT countIf(status = 'failure') AS failed FROM codegate.requests WHERE $__timeFilter(ts)"
         }
       ],
       "fieldConfig": {
@@ -138,7 +138,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT countIf(status = 'success' AND NOT cost_known) AS unpriced FROM codegate.llm_requests FINAL WHERE $__timeFilter(ts)"
+          "rawSql": "SELECT countIf(status = 'success' AND NOT cost_known) AS unpriced FROM codegate.requests WHERE $__timeFilter(ts)"
         }
       ],
       "fieldConfig": {
@@ -173,7 +173,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT if(repo = '', '(untagged)', repo) AS repo_name, if(branch = '', '(none)', branch) AS branch_name, model, count() AS requests, sum(input_tokens) AS input, sum(output_tokens) AS output, sum(cost_usd) AS cost_usd, quantile(0.95)(latency_ms) AS p95_latency_ms FROM codegate.llm_requests FINAL WHERE $__timeFilter(ts) GROUP BY repo_name, branch_name, model ORDER BY cost_usd DESC"
+          "rawSql": "SELECT if(repo = '', '(untagged)', repo) AS repo_name, if(branch = '', '(none)', branch) AS branch_name, model, count() AS requests, sum(input_tokens) AS input, sum(output_tokens) AS output, sum(cost_usd) AS cost_usd, quantile(0.95)(latency_ms) AS p95_latency_ms FROM codegate.requests WHERE $__timeFilter(ts) GROUP BY repo_name, branch_name, model ORDER BY cost_usd DESC"
         }
       ],
       "fieldConfig": {
@@ -235,7 +235,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(ts) AS time, if(repo = '', '(untagged)', repo) AS repo_name, sum(cost_usd) AS cost_usd FROM codegate.llm_requests FINAL WHERE $__timeFilter(ts) GROUP BY time, repo_name ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(ts) AS time, if(repo = '', '(untagged)', repo) AS repo_name, sum(cost_usd) AS cost_usd FROM codegate.requests WHERE $__timeFilter(ts) GROUP BY time, repo_name ORDER BY time"
         }
       ],
       "fieldConfig": {

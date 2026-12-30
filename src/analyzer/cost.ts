@@ -15,7 +15,7 @@ export async function branchCost(repo: string, branch: string): Promise<BranchCo
       method: 'POST',
       headers: { 'X-ClickHouse-User': 'grafana', 'X-ClickHouse-Key': 'grafana-read-only' },
       body: `SELECT sum(cost_usd) AS cost_usd, count() AS requests, countIf(status = 'success' AND NOT cost_known) AS unpriced
-             FROM codegate.llm_requests FINAL
+             FROM codegate.requests
              WHERE repo = {repo:String} AND branch = {branch:String} FORMAT JSON`,
       signal: AbortSignal.timeout(2_000),
     })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { attributionHeader } from '../src/attribution.ts'
@@ -13,8 +14,8 @@ const repo = `verify/run-${Date.now()}`
 const compose = (...args: string[]) =>
   execFileSync('docker', ['compose', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 
-async function askMock(branch: string): Promise<string> {
-  const [name, value] = attributionHeader(repo, branch).split(/: (.*)/s) as [string, string]
+async function askMock(branch: string, launch = ''): Promise<string> {
+  const [name, value] = attributionHeader({ repo, branch, launch }).split(/: (.*)/s) as [string, string]
   const response = await fetch('http://127.0.0.1:4000/v1/messages', {
     method: 'POST',
     headers: { connection: 'close', authorization: `Bearer ${proxyKey}`, 'content-type': 'application/json', [name]: value },
@@ -96,6 +97,25 @@ try {
   }
   assert.equal((await dashboardRows()).find((row) => row.branch === 'dup')?.requests, 1)
   console.log('ok  the same batch posted twice counts once')
+
+  const launch = randomUUID()
+  await askMock('before-switch', launch)
+  await sleep(50)
+  const switched = await fetch('http://127.0.0.1:8080/ingest/branch-switch', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${ingestToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ launch_id: launch, at: new Date().toISOString(), branch: 'after-switch' }),
+  })
+  assert.equal(switched.status, 204)
+  await sleep(50)
+  await askMock('before-switch', launch)
+  await eventually('both requests', async () => (await dashboardRows()).filter((row) => row.branch.endsWith('-switch')).length === 2)
+  assert.deepEqual(
+    Object.fromEntries((await dashboardRows()).filter((row) => row.branch.endsWith('-switch')).map((row) => [row.branch, row.requests])),
+    { 'before-switch': 1, 'after-switch': 1 },
+  )
+  await sql(`DELETE FROM codegate.branch_switches WHERE launch_id = '${launch}'`)
+  console.log('ok  cost follows a branch switch inside one session')
 
   const since = new Date().toISOString()
   compose('stop', 'clickhouse')

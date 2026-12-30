@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { clickHouseInsert } from './clickhouse.ts'
+import { clickHouseStore } from './clickhouse.ts'
 import { buildServer } from './server.ts'
 
 const env = z
@@ -14,7 +14,7 @@ const env = z
 
 const app = buildServer({
   ingestToken: env.INGEST_TOKEN,
-  insert: clickHouseInsert({
+  usage: clickHouseStore({
     url: env.CLICKHOUSE_URL,
     user: env.CLICKHOUSE_USER,
     password: env.CLICKHOUSE_PASSWORD,
