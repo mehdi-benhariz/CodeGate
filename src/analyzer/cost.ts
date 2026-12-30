@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonOf } from '../client.ts'
 import type { BranchCost } from './report.ts'
 
 const Result = z.object({
@@ -15,14 +16,13 @@ export async function branchCost(repo: string, branch: string): Promise<BranchCo
       method: 'POST',
       headers: { 'X-ClickHouse-User': 'grafana', 'X-ClickHouse-Key': 'grafana-read-only' },
       body: `SELECT sum(cost_usd) AS cost_usd, count() AS requests, countIf(status = 'success' AND NOT cost_known) AS unpriced
-             FROM codegate.llm_requests FINAL
+             FROM codegate.requests
              WHERE repo = {repo:String} AND branch = {branch:String} FORMAT JSON`,
       signal: AbortSignal.timeout(2_000),
     })
     if (!response.ok) throw new Error(`ClickHouse answered ${response.status}`)
     return { kind: 'known', ...Result.parse(await response.json()).data[0] }
   } catch (err) {
-    const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err
-    return { kind: 'unavailable', reason: cause instanceof Error ? cause.message || cause.name : String(cause) }
+    return { kind: 'unavailable', reason: reasonOf(err) }
   }
 }

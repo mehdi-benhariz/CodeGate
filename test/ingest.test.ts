@@ -6,11 +6,16 @@ import { buildServer } from '../src/api/server.ts'
 
 const record = () => JSON.parse(readFileSync(new URL('./fixtures/litellm-record.json', import.meta.url), 'utf8'))
 
-async function ingest(payload: unknown, options: { token?: string; insert?: () => Promise<void> } = {}) {
+async function ingest(payload: unknown, options: { token?: string; addRequests?: () => Promise<void> } = {}) {
   const stored: LlmRequest[] = []
   const app = buildServer({
     ingestToken: 'right',
-    insert: options.insert ?? (async (rows) => void stored.push(...rows)),
+    usage: {
+      addRequests: options.addRequests ?? (async (rows) => void stored.push(...rows)),
+      addBranchSwitch: async () => {},
+      costOfLandings: async () => new Map(),
+    },
+    changes: { replaceAll: async () => {}, list: async () => undefined },
   })
   const response = await app.inject({
     method: 'POST',
@@ -31,6 +36,7 @@ test('stores a real LiteLLM record as one row', async () => {
   assert.ok(latency_ms > 0 && latency_ms < 5_000)
   assert.deepEqual(rest, {
     session_id: '11111111-2222-3333-4444-555555555555',
+    launch_id: '',
     user_id: 'default_user_id',
     team_id: '',
     repo: 'acme/pay',
@@ -73,6 +79,6 @@ test('refuses a wrong token and stores nothing', async () => {
 })
 
 test('reports 503 when storage fails', async () => {
-  const { status } = await ingest([record()], { insert: async () => { throw new Error('down') } })
+  const { status } = await ingest([record()], { addRequests: async () => { throw new Error('down') } })
   assert.equal(status, 503)
 })

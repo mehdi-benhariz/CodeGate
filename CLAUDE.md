@@ -11,15 +11,16 @@ Node 24 runs the TypeScript directly, so there is no build step. Use only erasab
 - `npm ci --ignore-scripts` installs dependencies.
 - `make up` builds and starts the stack. `make down` stops it and keeps the data.
 - `make test` runs the type check and the unit tests. It needs no Docker.
-- `make live` checks the running stack end to end. It stops ClickHouse for a few seconds.
+- `make live` checks the running stack end to end. It stops ClickHouse and Postgres for a few seconds each.
 - `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH.
 - `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data.
+- `bin/codegate sync --repo <path>` records the last 90 days of `main` with its rework. `bin/codegate changes --repo <path>` lists them with their AI cost. Both need the stack.
 
 Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.
 
 Entry points: `src/api/main.ts` (log ingest), `src/analyzer/run.ts` (impact analysis), `src/mock-provider/main.ts` (fake Anthropic API).
 
-`infra/clickhouse/init.sql` runs only on an empty volume. A schema change needs a manual `ALTER TABLE` on existing data.
+`make up` runs `infra/clickhouse/init.sql` every time, so each statement in it must be safe to repeat. For Postgres, add a new numbered file to `src/db/migrations/` and never edit an applied one.
 
 Never add a command here before it has run successfully.
 

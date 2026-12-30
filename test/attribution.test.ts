@@ -22,9 +22,9 @@ test('never puts credentials from a remote URL into the repo name', () => {
 })
 
 test('header survives branch names with commas, quotes and accents', () => {
-  const header = attributionHeader('acme/pay', 'feat/a,b"é')
+  const header = attributionHeader({ repo: 'acme/pay', branch: 'feat/a,b"é', launch: 'l1' })
   const [name, value] = header.split(/: (.*)/s)
   assert.equal(name, 'x-litellm-spend-logs-metadata')
   assert.match(value!, /^[\x20-\x7e]+$/)
-  assert.deepEqual(JSON.parse(value!), { repo: 'acme/pay', branch: 'feat/a,b"é' })
+  assert.deepEqual(JSON.parse(value!), { repo: 'acme/pay', branch: 'feat/a,b"é', launch: 'l1' })
 })

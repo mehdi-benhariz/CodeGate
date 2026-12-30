@@ -21,8 +21,8 @@ export function repoFromRemote(remote: string): string | undefined {
   return path.split('/').filter(Boolean).slice(-2).join('/') || undefined
 }
 
-export function attributionHeader(repo: string, branch: string): string {
-  const json = JSON.stringify({ repo, branch }).replace(
+export function attributionHeader(tags: { repo: string; branch: string; launch: string }): string {
+  const json = JSON.stringify(tags).replace(
     /[\u007f-\uffff]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )

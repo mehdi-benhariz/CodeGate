@@ -16,7 +16,7 @@ const LiteLlmRecord = z.object({
     user_api_key_user_id: z.string().nullish(),
     user_api_key_team_id: z.string().nullish(),
     spend_logs_metadata: z
-      .object({ repo: z.string().optional(), branch: z.string().optional() })
+      .object({ repo: z.string().optional(), branch: z.string().optional(), launch: z.string().optional() })
       .nullish()
       .catch(null),
     requester_custom_headers: z
@@ -35,6 +35,7 @@ export type LlmRequest = {
   request_id: string
   ts: Date
   session_id: string
+  launch_id: string
   user_id: string
   team_id: string
   repo: string
@@ -73,6 +74,7 @@ function toRow(record: z.infer<typeof LiteLlmRecord>): LlmRequest {
     request_id: record.litellm_call_id,
     ts: new Date(record.startTime * 1000),
     session_id: metadata.requester_custom_headers?.['x-claude-code-session-id'] ?? '',
+    launch_id: metadata.spend_logs_metadata?.launch ?? '',
     user_id: metadata.user_api_key_user_id ?? '',
     team_id: metadata.user_api_key_team_id ?? '',
     repo: metadata.spend_logs_metadata?.repo ?? '',

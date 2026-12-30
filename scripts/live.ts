@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { attributionHeader } from '../src/attribution.ts'
+import type { Change } from '../src/rework/change.ts'
 
 const env = (name: string, fallback: string) => process.env[name] || fallback
 const proxyKey = env('LITELLM_MASTER_KEY', 'sk-codegate-local')
@@ -13,8 +15,8 @@ const repo = `verify/run-${Date.now()}`
 const compose = (...args: string[]) =>
   execFileSync('docker', ['compose', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 
-async function askMock(branch: string): Promise<string> {
-  const [name, value] = attributionHeader(repo, branch).split(/: (.*)/s) as [string, string]
+async function askMock(branch: string, launch = ''): Promise<string> {
+  const [name, value] = attributionHeader({ repo, branch, launch }).split(/: (.*)/s) as [string, string]
   const response = await fetch('http://127.0.0.1:4000/v1/messages', {
     method: 'POST',
     headers: { connection: 'close', authorization: `Bearer ${proxyKey}`, 'content-type': 'application/json', [name]: value },
@@ -71,6 +73,23 @@ async function eventually(what: string, check: () => Promise<boolean>): Promise<
   assert.fail(`timed out waiting for: ${what}`)
 }
 
+async function api(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const response = await fetch(`http://127.0.0.1:8080${path}`, {
+    method,
+    headers: { authorization: `Bearer ${ingestToken}`, 'content-type': 'application/json' },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  })
+  const text = await response.text()
+  return { status: response.status, body: text ? JSON.parse(text) : undefined }
+}
+
+function litellmRecord(id: string, branch: string, at: Date): unknown {
+  const record = JSON.parse(readFileSync('test/fixtures/litellm-record.json', 'utf8'))
+  Object.assign(record, { litellm_call_id: `${repo}-${id}`, startTime: at.getTime() / 1000, endTime: at.getTime() / 1000 + 1 })
+  record.metadata.spend_logs_metadata = { repo, branch }
+  return record
+}
+
 const total = (rows: DashboardRow[]) => rows.reduce((sum, row) => sum + row.requests, 0)
 
 try {
@@ -82,20 +101,62 @@ try {
   assert.ok(rows.every((row) => row.cost > 0), 'every row has a cost')
   console.log('ok  3 requests appear under the right branches, with a cost', rows)
 
-  const record = JSON.parse(readFileSync('test/fixtures/litellm-record.json', 'utf8'))
-  const now = Date.now() / 1000
-  Object.assign(record, { litellm_call_id: `${repo}-dup`, startTime: now - 1, endTime: now })
-  record.metadata.spend_logs_metadata = { repo, branch: 'dup' }
-  for (let i = 0; i < 2; i++) {
-    const response = await fetch('http://127.0.0.1:8080/ingest/litellm', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${ingestToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify([record]),
-    })
-    assert.equal(response.status, 200)
-  }
+  const duplicate = [litellmRecord('dup', 'dup', new Date(Date.now() - 1_000))]
+  for (let i = 0; i < 2; i++) assert.equal((await api('POST', '/ingest/litellm', duplicate)).status, 200)
   assert.equal((await dashboardRows()).find((row) => row.branch === 'dup')?.requests, 1)
   console.log('ok  the same batch posted twice counts once')
+
+  const launch = randomUUID()
+  await askMock('before-switch', launch)
+  await sleep(50)
+  const switched = await api('POST', '/ingest/branch-switch', { launch_id: launch, at: new Date().toISOString(), branch: 'after-switch' })
+  assert.equal(switched.status, 204)
+  await sleep(50)
+  await askMock('before-switch', launch)
+  await eventually('both requests', async () => (await dashboardRows()).filter((row) => row.branch.endsWith('-switch')).length === 2)
+  assert.deepEqual(
+    Object.fromEntries((await dashboardRows()).filter((row) => row.branch.endsWith('-switch')).map((row) => [row.branch, row.requests])),
+    { 'before-switch': 1, 'after-switch': 1 },
+  )
+  await sql(`DELETE FROM codegate.branch_switches WHERE launch_id = '${launch}'`)
+  console.log('ok  cost follows a branch switch inside one session')
+
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000)
+  const landing = (digit: string, minutes: number, added: number, rewritten: number): Change => ({
+    sha: digit.repeat(40),
+    title: `it's "change" ${digit}`,
+    branch: "it's\\reused",
+    landed_at: minutesAgo(minutes).toISOString(),
+    ai_assisted: false,
+    commits: ['c'.repeat(40)],
+    reverts: [],
+    files: [{ path: 'src/a.ts', added, rewritten }],
+  })
+  const history = [landing('b', 10, 5, 0), landing('a', 30, 8, 3)]
+  const usage = [35, 20, 15, 5].map((minutes, i) => litellmRecord(`reused-${i}`, "it's\\reused", minutesAgo(minutes)))
+  assert.equal((await api('POST', '/ingest/litellm', usage)).status, 200)
+  const path = `/repos/${encodeURIComponent(repo)}/changes`
+  const answers = []
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await api('PUT', path, history)).status, 204)
+    answers.push((await api('GET', path)).body)
+  }
+  assert.deepEqual(answers[0], answers[1])
+  assert.deepEqual(answers[0].map((row: any) => [row.sha[0], row.ai_cost.requests, row.rework.lines_rewritten]), [['b', 2, 0], ['a', 1, 3]])
+  console.log('ok  recording a history twice changes nothing, and a reused branch name keeps its costs apart')
+
+  compose('stop', 'postgres')
+  try {
+    const started = Date.now()
+    assert.equal((await api('GET', path)).status, 503)
+    assert.equal((await api('POST', '/ingest/litellm', duplicate)).status, 200)
+    console.log(`ok  without Postgres the API answers 503 after ${Date.now() - started} ms and still records cost`)
+  } finally {
+    compose('up', '-d', '--wait', 'postgres')
+  }
+  await eventually('the recorded history after a Postgres restart', async () => (await api('GET', path)).status === 200)
+  assert.deepEqual((await api('GET', path)).body, answers[0])
+  console.log('ok  the history survives a Postgres restart')
 
   const since = new Date().toISOString()
   compose('stop', 'clickhouse')
@@ -119,4 +180,5 @@ try {
   console.log('info rows for the outage request after recovery:', await sql(`SELECT count() FROM codegate.llm_requests FINAL WHERE repo = '${repo}' AND branch = 'outage'`))
 } finally {
   await sql(`DELETE FROM codegate.llm_requests WHERE repo = '${repo}'`)
+  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`)
 }

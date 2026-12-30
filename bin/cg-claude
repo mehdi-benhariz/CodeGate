@@ -1,11 +1,34 @@
 #!/usr/bin/env node
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
 import { attributionHeader, REPO_ROOT_ARGS, repoName, repoRoot } from '../src/attribution.ts'
+import { callApi } from '../src/client.ts'
 
+const CHECK_BRANCH_MS = 1_000
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? ''
+const currentBranch = async () => (await promisify(execFile)('git', ['branch', '--show-current'])).stdout.trim()
 
+const launch = randomUUID()
 const repo = repoName(repoRoot(git('rev-parse', ...REPO_ROOT_ARGS) || process.cwd()), git('remote', 'get-url', 'origin'))
-const branch = git('branch', '--show-current')
+let branch = git('branch', '--show-current')
+let unsent = []
+
+async function recordBranch() {
+  try {
+    const now = await currentBranch()
+    if (now !== branch) {
+      branch = now
+      unsent.push({ launch_id: launch, at: new Date().toISOString(), branch })
+    }
+    while (unsent.length > 0) {
+      await callApi('POST', '/ingest/branch-switch', { body: unsent[0], timeoutMs: 3_000 })
+      unsent.shift()
+    }
+  } catch {
+    // The next check retries, and the exit handler reports what is still unsent.
+  }
+}
 
 const child = spawn(process.env.CLAUDE_BIN ?? 'claude', process.argv.slice(2), {
   stdio: 'inherit',
@@ -13,19 +36,26 @@ const child = spawn(process.env.CLAUDE_BIN ?? 'claude', process.argv.slice(2), {
     ...process.env,
     ANTHROPIC_BASE_URL: process.env.CODEGATE_PROXY_URL ?? 'http://127.0.0.1:4000',
     ANTHROPIC_AUTH_TOKEN: process.env.LITELLM_MASTER_KEY ?? 'sk-codegate-local',
-    ANTHROPIC_CUSTOM_HEADERS: [process.env.ANTHROPIC_CUSTOM_HEADERS, attributionHeader(repo, branch)]
+    ANTHROPIC_CUSTOM_HEADERS: [process.env.ANTHROPIC_CUSTOM_HEADERS, attributionHeader({ repo, branch, launch })]
       .filter(Boolean)
       .join('\n'),
   },
 })
+
+let checking = Promise.resolve()
+const timer = setInterval(() => (checking = checking.then(recordBranch)), CHECK_BRANCH_MS)
+
 child.on('error', (err) => {
   console.error(`cg-claude: could not start Claude Code (${err.message}). Set CLAUDE_BIN to its path.`)
   process.exit(127)
 })
-child.on('exit', (code, signal) => {
-  const now = git('branch', '--show-current')
-  if (now !== branch) {
-    console.error(`cg-claude: the branch changed from "${branch}" to "${now}". All cost of this session is recorded under "${branch}".`)
+child.on('exit', async (code, signal) => {
+  clearInterval(timer)
+  await checking
+  await recordBranch()
+  if (unsent.length > 0) {
+    const names = unsent.map((item) => item.branch || '(none)').join(', ')
+    console.error(`cg-claude: could not record the switch to ${names}. Its cost stays under the earlier branch.`)
   }
   process.exit(signal ? 1 : (code ?? 1))
 })
