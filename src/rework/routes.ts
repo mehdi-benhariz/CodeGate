@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import type { UsageStore } from '../api/clickhouse.ts'
+import { unavailable } from '../api/errors.ts'
 import { AiCost, Change, FileHistory, Rework } from './change.ts'
 import { fileHistories, scoreRework } from './score.ts'
 import type { ChangeStore } from './store.ts'
@@ -13,11 +14,6 @@ const ScoredChange = Change.omit({ files: true }).extend({
   ai_cost: AiCost.nullable().describe('Requests on the branch since its previous merge. Null when none are recorded or ClickHouse is down.'),
 })
 export type ScoredChange = z.infer<typeof ScoredChange>
-
-// Fastify logs the cause and sends only the status and the message.
-const unavailable = (cause: unknown): never => {
-  throw Object.assign(new Error('storage unavailable', { cause }), { statusCode: 503 })
-}
 
 export function reworkRoutes(app: FastifyInstance, changes: ChangeStore, usage: UsageStore): void {
   const typed = app.withTypeProvider<ZodTypeProvider>()

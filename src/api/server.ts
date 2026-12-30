@@ -2,15 +2,17 @@ import { timingSafeEqual } from 'node:crypto'
 import swagger from '@fastify/swagger'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
+import { assetRoutes } from '../assets/routes.ts'
+import type { AssetStore } from '../assets/store.ts'
 import { BranchSwitch } from './branch-switch.ts'
 import type { UsageStore } from './clickhouse.ts'
 import { reworkRoutes } from '../rework/routes.ts'
 import type { ChangeStore } from '../rework/store.ts'
 import { parseBatch } from './llm-request.ts'
 
-export type ServerDeps = { ingestToken: string; usage: UsageStore; changes: ChangeStore; logger?: boolean }
+export type ServerDeps = { ingestToken: string; usage: UsageStore; changes: ChangeStore; assets: AssetStore; logger?: boolean }
 
-export function buildServer({ ingestToken, usage, changes, logger = false }: ServerDeps): FastifyInstance {
+export function buildServer({ ingestToken, usage, changes, assets, logger = false }: ServerDeps): FastifyInstance {
   const app = Fastify({ logger, bodyLimit: 32 * 1024 * 1024 })
   const expected = Buffer.from(`Bearer ${ingestToken}`)
 
@@ -18,7 +20,6 @@ export function buildServer({ ingestToken, usage, changes, logger = false }: Ser
   app.setSerializerCompiler(serializerCompiler)
   app.register(swagger, { openapi: { info: { title: 'CodeGate', version: '0.1.0' } }, transform: jsonSchemaTransform })
 
-  app.get('/healthz', { logLevel: 'warn' }, async () => ({ ok: true }))
   app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger())
 
   app.register(async (secured) => {
@@ -59,6 +60,12 @@ export function buildServer({ ingestToken, usage, changes, logger = false }: Ser
     })
 
     reworkRoutes(secured, changes, usage)
+  })
+
+  // These routes need no ingest token. The asset routes check a personal token instead.
+  app.register(async (open) => {
+    open.get('/healthz', { logLevel: 'warn' }, async () => ({ ok: true }))
+    assetRoutes(open, assets)
   })
 
   return app

@@ -6,21 +6,21 @@ Engineering rules for this repo, adapted from Lauren Tan's (@poteto) pstack prin
 
 CodeGate tracks AI coding cost and code impact. The design and the next steps are in `docs/plan.md`.
 
-Node 24 runs the TypeScript directly, so there is no build step. Use only erasable syntax (no enums, no parameter properties) and write `.ts` in imports.
+Node 24 runs the TypeScript directly, so there is no build step. Write `.ts` in imports.
 
 - `npm ci --ignore-scripts` installs dependencies.
 - `make up` builds and starts the stack. `make down` stops it and keeps the data.
 - `make test` runs the type check and the unit tests. It needs no Docker.
 - `make live` checks the running stack end to end. It stops ClickHouse and Postgres for a few seconds each.
+- `make test-db` checks the permissions and the search speed on a temporary database. It needs the stack.
+- `make seed` adds two demo users, `ana` and `ben`, with three assets. `make user NAME=sam TEAMS=payments,web` adds a user, or replaces their teams and token, and prints the token once.
 - `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH.
 - `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data.
 - `bin/codegate sync --repo <path>` records the last 90 days of `main` with its rework. `bin/codegate changes --repo <path>` lists them with their AI cost. Both need the stack.
 
 Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.
 
-Entry points: `src/api/main.ts` (log ingest), `src/analyzer/run.ts` (impact analysis), `src/mock-provider/main.ts` (fake Anthropic API).
-
-`make up` runs `infra/clickhouse/init.sql` every time, so each statement in it must be safe to repeat. For Postgres, add a new numbered file to `src/db/migrations/` and never edit an applied one.
+`make up` runs `infra/clickhouse/init.sql` every time, so each statement in it must be safe to repeat. For Postgres, add a new numbered file to `src/db/migrations/` and never edit an applied one. Every new table that the API can read needs row-level security, or `make test-db` fails.
 
 Never add a command here before it has run successfully.
 
@@ -64,7 +64,7 @@ Never add a command here before it has run successfully.
 ## Working autonomously
 
 - Proceed on reversible work and show the result. Ask before anything irreversible, such as deleting data, force-pushing, publishing or deploying.
-- Send bulk reading to subagents and keep summaries in the main thread.
+- Use a subagent for large, independent reading, such as an investigation across many files, and keep its summary in the main thread. Do reads, searches and checks that take a handful of tool calls directly.
 - Give each parallel writer its own worktree.
 - Don't automate a loop until its output is reliably good by hand.
 

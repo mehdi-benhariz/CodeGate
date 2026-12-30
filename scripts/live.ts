@@ -73,10 +73,10 @@ async function eventually(what: string, check: () => Promise<boolean>): Promise<
   assert.fail(`timed out waiting for: ${what}`)
 }
 
-async function api(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+async function api(method: string, path: string, body?: unknown, token = ingestToken): Promise<{ status: number; body: any }> {
   const response = await fetch(`http://127.0.0.1:8080${path}`, {
     method,
-    headers: { authorization: `Bearer ${ingestToken}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { 'content-type': 'application/json' }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   })
   const text = await response.text()
@@ -145,10 +145,26 @@ try {
   assert.deepEqual(answers[0].map((row: any) => [row.sha[0], row.ai_cost.requests, row.rework.lines_rewritten]), [['b', 2, 0], ['a', 1, 3]])
   console.log('ok  recording a history twice changes nothing, and a reused branch name keeps its costs apart')
 
+  compose('run', '--rm', '--no-deps', 'migrate', 'node', 'src/db/admin.ts', 'seed')
+  const search = async (token: string, q: string): Promise<string[]> =>
+    (await api('GET', `/assets?q=${encodeURIComponent(q)}`, undefined, token)).body.map((hit: any) => hit.asset_id)
+  assert.notDeepEqual(await search('ana-local', 'retry'), await search('ben-local', 'retry'))
+  const word = `verify${Date.now()}`
+  const created = await api('POST', '/assets', { team: 'payments', kind: 'doc', name: repo, content: `Only ${word}.` }, 'ana-local')
+  assert.equal(created.status, 201)
+  const share = `/assets/${created.body.id}/shares/web`
+  assert.deepEqual([await search('ana-local', word), await search('ben-local', word)], [[created.body.id], []])
+  assert.equal((await api('PUT', share, { role: 'viewer' }, 'ana-local')).status, 204)
+  assert.deepEqual(await search('ben-local', word), [created.body.id])
+  assert.equal((await api('DELETE', share, undefined, 'ana-local')).status, 204)
+  assert.deepEqual(await search('ben-local', word), [])
+  console.log('ok  two users get different results, and a removed share disappears from the next search')
+
   compose('stop', 'postgres')
   try {
     const started = Date.now()
     assert.equal((await api('GET', path)).status, 503)
+    assert.equal((await api('GET', '/assets?q=retry', undefined, 'ana-local')).status, 503)
     assert.equal((await api('POST', '/ingest/litellm', duplicate)).status, 200)
     console.log(`ok  without Postgres the API answers 503 after ${Date.now() - started} ms and still records cost`)
   } finally {
@@ -180,5 +196,5 @@ try {
   console.log('info rows for the outage request after recovery:', await sql(`SELECT count() FROM codegate.llm_requests FINAL WHERE repo = '${repo}' AND branch = 'outage'`))
 } finally {
   await sql(`DELETE FROM codegate.llm_requests WHERE repo = '${repo}'`)
-  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`)
+  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`, '-c', `DELETE FROM assets WHERE name = '${repo}'`)
 }
