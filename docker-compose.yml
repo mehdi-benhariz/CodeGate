@@ -1,0 +1,92 @@
+name: codegate
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.80.15@sha256:b9311b0dd27b1997969ab2dc15fc6a50fa64864905fe7b89df05ceaaa94ee9dc
+    environment:
+      CLICKHOUSE_USER: codegate
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codegate-local}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./infra/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["127.0.0.1:8123:8123"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    environment:
+      INGEST_TOKEN: ${INGEST_TOKEN:-ingest-local}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: codegate
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-codegate-local}
+    init: true
+    depends_on:
+      clickhouse: { condition: service_healthy }
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  mock-provider:
+    build: .
+    command: ["node", "src/mock-provider/main.ts"]
+    init: true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  litellm:
+    image: litellm/litellm:v1.108.36@sha256:d99a87ebbfc0499cd8b19dadb06a2d98b3489eb107953a953e71035f7a14fc73
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-codegate-local}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CODEGATE_INGEST_URL: http://api:8080/ingest/litellm
+      CODEGATE_INGEST_AUTH: Bearer ${INGEST_TOKEN:-ingest-local}
+      DEFAULT_FLUSH_INTERVAL_SECONDS: 2
+    volumes:
+      - ./infra/litellm/config.yaml:/app/config.yaml:ro
+    depends_on:
+      api: { condition: service_healthy }
+      mock-provider: { condition: service_healthy }
+    ports: ["127.0.0.1:4000:4000"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  grafana:
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-codegate-local}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.26.0
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/cost.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      clickhouse: { condition: service_healthy }
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+volumes:
+  clickhouse:
+  grafana:

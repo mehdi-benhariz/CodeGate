@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from 'node:child_process'
+import { basename } from 'node:path'
+import { attributionHeader, repoFromRemote } from '../src/attribution.ts'
+
+const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? ''
+
+const root = git('rev-parse', '--show-toplevel') || process.cwd()
+const repo = repoFromRemote(git('remote', 'get-url', 'origin')) ?? basename(root)
+const branch = git('branch', '--show-current')
+
+const child = spawn(process.env.CLAUDE_BIN ?? 'claude', process.argv.slice(2), {
+  stdio: 'inherit',
+  env: {
+    ...process.env,
+    ANTHROPIC_BASE_URL: process.env.CODEGATE_PROXY_URL ?? 'http://127.0.0.1:4000',
+    ANTHROPIC_AUTH_TOKEN: process.env.LITELLM_MASTER_KEY ?? 'sk-codegate-local',
+    ANTHROPIC_CUSTOM_HEADERS: [process.env.ANTHROPIC_CUSTOM_HEADERS, attributionHeader(repo, branch)]
+      .filter(Boolean)
+      .join('\n'),
+  },
+})
+child.on('error', (err) => {
+  console.error(`cg-claude: could not start Claude Code (${err.message}). Set CLAUDE_BIN to its path.`)
+  process.exit(127)
+})
+child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 1)))

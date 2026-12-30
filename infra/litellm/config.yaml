@@ -1,0 +1,24 @@
+model_list:
+  - model_name: mock-sonnet
+    litellm_params:
+      model: anthropic/claude-sonnet-5-6
+      api_base: http://mock-provider:8081
+      api_key: unused
+  - model_name: claude-*
+    litellm_params:
+      model: anthropic/claude-*
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+litellm_settings:
+  callbacks: ["codegate"]
+  turn_off_message_logging: true
+
+callback_settings:
+  codegate:
+    callback_type: generic_api
+    endpoint: os.environ/CODEGATE_INGEST_URL
+    headers:
+      Authorization: os.environ/CODEGATE_INGEST_AUTH
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

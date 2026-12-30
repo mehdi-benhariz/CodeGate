@@ -1,0 +1,75 @@
+# CodeGate
+
+Engineering rules for this repo, adapted from Lauren Tan's (@poteto) pstack principles and talks.
+
+## Project facts
+
+CodeGate tracks AI coding cost and code impact. The design and the next steps are in `docs/plan.md`.
+
+Node 24 runs the TypeScript directly, so there is no build step. Use only erasable syntax (no enums, no parameter properties) and write `.ts` in imports.
+
+- `npm ci --ignore-scripts` installs dependencies.
+- `make up` builds and starts the stack. `make down` stops it and keeps the data.
+- `make test` runs the type check and the unit tests. It needs no Docker.
+- `make live` checks the running stack end to end. It stops ClickHouse for a few seconds.
+- `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH.
+
+Entry points: `src/api/main.ts` (log ingest), `src/mock-provider/main.ts` (fake Anthropic API).
+
+`infra/clickhouse/init.sql` runs only on an empty volume. A schema change needs a manual `ALTER TABLE` on existing data.
+
+Never add a command here before it has run successfully.
+
+## Before writing code
+
+- Settle the core types and data structures first, then the logic.
+- Design a new requirement as if it had been there from day one. Don't bolt it on.
+- Remove dead code and redundant layers first, then build on the simpler base.
+- When a design choice is costly to reverse, compare 2-3 small prototypes before committing.
+- Read nearby code before adding a pattern. A pattern being common doesn't make it right.
+
+## Writing code
+
+- Make the smallest change that fully solves the problem. Prefer deleting to adding.
+- Model the domain in one explicit structure, not in conditionals spread across files.
+- Make invalid states unrepresentable. Derive types from the authoritative schema.
+- Validate at the edges (CLI, config, network, external APIs). Keep internal logic pure and don't re-validate there.
+- Make operations idempotent: a rerun after a partial failure reaches the same end state.
+- Remove shared mutable state before reaching for locks or queues.
+- Inline wrappers that have one caller. Keep mutable scope narrow.
+- When replacing an API, migrate every caller and delete the old one in the same change.
+- Comment only on constraints the code can't express. Never use a comment to justify a workaround.
+- For repetitive edits, write a script or codemod.
+- Prefer fewer, polished features to more rough ones.
+
+## Fixing bugs
+
+- Reproduce the bug first. If you can't, say what blocked you.
+- Trace the symptom to the first place things went wrong and fix it there.
+- After two failed fixes that share an assumption, stop, write the assumption down and test it directly.
+- Label an untested explanation as a hypothesis.
+
+## Verifying
+
+- Check the real artifact: run it, read the output, inspect the diff. Compiling is not proof.
+- Split work into small steps that each end in a state you can check.
+- Test behavior users can observe, not implementation details.
+- Before trusting a measurement, establish what limits it and that it measured the intended work.
+- When reporting, separate what you ran and observed from what you assume. Include the evidence and name anything you skipped.
+
+## Working autonomously
+
+- Proceed on reversible work and show the result. Ask before anything irreversible, such as deleting data, force-pushing, publishing or deploying.
+- Send bulk reading to subagents and keep summaries in the main thread.
+- Give each parallel writer its own worktree.
+- Don't automate a loop until its output is reliably good by hand.
+
+## When corrected
+
+Turn the correction into the strongest mechanism that fits, in this order:
+
+1. A type, API or data model that makes the mistake impossible.
+2. A lint rule, test or CI check. Confirm it fails on the bad case and passes on the good one.
+3. A line in this file, only when the rule needs judgment.
+
+When a rule here becomes enforced by tooling, delete it from this file.
