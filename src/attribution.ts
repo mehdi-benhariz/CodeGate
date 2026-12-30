@@ -1,3 +1,9 @@
+import { basename } from 'node:path'
+
+export function repoName(root: string, remote: string): string {
+  return repoFromRemote(remote) ?? basename(root)
+}
+
 export function repoFromRemote(remote: string): string | undefined {
   return remote.trim().match(/[/:]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]
 }

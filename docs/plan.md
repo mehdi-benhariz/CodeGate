@@ -2,7 +2,7 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1 is built. Items marked "to prove" are assumptions that the named PR must test.
+P1 and P2 are built. Items marked "to prove" are assumptions that the named PR must test.
 
 ## Decisions
 
@@ -68,7 +68,7 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 
 **ClickHouse `llm_requests`.** `request_id, ts, session_id, user_id, team_id, repo, branch, model, status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, cost_known, latency_ms`. It uses `ReplacingMergeTree` ordered by `(repo, ts, request_id)`, so a retried insert of the same row collapses. No prompts or responses are stored.
 
-**Analyzer `ImpactReport`.** `base_sha, head_sha, changed_symbols, impacted (kind, name, path, confidence), rule_violations, unresolved_imports`. The JSON is the source, and the Markdown comment is rendered from it.
+**Analyzer `ImpactReport`.** `base_sha, head_sha, changed_symbols, impacted (kind, name, path, confidence), rule_violations, unresolved_imports, partly_parsed`. The JSON is the source, and the Markdown comment is rendered from it.
 
 **Postgres.**
 - `pull_requests (repo, number, branch, opened_at, merged_at)`
@@ -150,15 +150,25 @@ What P1 showed:
 
 ### P2. Report the impact of a local branch
 
-- [ ] Depends on: P1
-- [ ] Files: `package.json`, `src/analyzer/`, `test/fixtures/`
-- [ ] Build: `codegate analyze` for TypeScript and JavaScript repos, using the WebAssembly build of Tree-sitter, with imports first and direct calls second
-- [ ] Result: one Markdown report with impacted modules, endpoints and tests, plus the branch's AI cost when ClickHouse is reachable
-- [ ] Unit: fixture repos with known impact cover a renamed function, a deleted function, an import cycle, a `tsconfig` path alias, and a re-export through an `index.ts`
-- [ ] Live: analyze a real branch of one of your TypeScript repos and check every listed impact by hand. Record the false positives and the misses
-- [ ] Perf: wall time on a repo of about 1,000 TypeScript files. Fails above 30 s
+- [x] Depends on: P1
+- [x] Files: `package.json`, `src/analyzer/`, `test/fixtures/`
+- [x] Build: `codegate analyze` for TypeScript and JavaScript repos, using the WebAssembly build of Tree-sitter, with imports first and direct calls second
+- [x] Result: one Markdown report with impacted modules, endpoints and tests, plus the branch's AI cost when ClickHouse is reachable
+- [x] Unit: fixture repos with known impact cover a renamed function, a deleted function, an import cycle, a `tsconfig` path alias, and a re-export through an `index.ts`
+- [x] Live: analyze a real branch of one of your TypeScript repos and check every listed impact by hand. Record the false positives and the misses
+- [x] Perf: wall time on a repo of about 1,000 TypeScript files. Fails above 30 s
 
 Tree-sitter parses syntax and does not resolve names. Calls through interfaces, callbacks and computed properties will be missed, so each impact carries a confidence. The TypeScript compiler API would resolve more, but it handles only TypeScript and JavaScript. An import can be valid without a `package.json` entry, as with workspace packages and Node built-ins, so the report says "unresolved" and never "fake".
+
+What P2 showed:
+- The analyzer's links were compared with the TypeScript compiler's own symbol resolution on three local repos with 296 source files. One real link was missed: two browser scripts that share a function through HTML script tags.
+- Reading reports by hand found what the compiler comparison could not. A route registered with `app.post(...)` in its own statement must count as part of `app`, or tests that import `app` are missed.
+- A 1,342-file repo takes 1.8 s (5 runs, 1.75 to 1.81 s). Parsing takes most of that time.
+
+Known limits:
+- A route is reported as written in its file, so `POST /` on a router mounted at `/battle` is not joined into `POST /battle`.
+- `module.exports` is not followed by name. Its importers are marked "possible".
+- Impacted services are not reported yet, because nothing in a repo says which files form a service.
 
 **The vertical slice is complete here.** One coding session yields a cost row, a dashboard and an impact report.
 

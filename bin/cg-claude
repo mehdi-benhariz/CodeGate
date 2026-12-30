@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process'
-import { basename } from 'node:path'
-import { attributionHeader, repoFromRemote } from '../src/attribution.ts'
+import { attributionHeader, repoName } from '../src/attribution.ts'
 
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? ''
 
-const root = git('rev-parse', '--show-toplevel') || process.cwd()
-const repo = repoFromRemote(git('remote', 'get-url', 'origin')) ?? basename(root)
+const repo = repoName(git('rev-parse', '--show-toplevel') || process.cwd(), git('remote', 'get-url', 'origin'))
 const branch = git('branch', '--show-current')
 
 const child = spawn(process.env.CLAUDE_BIN ?? 'claude', process.argv.slice(2), {

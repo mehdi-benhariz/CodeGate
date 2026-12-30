@@ -13,8 +13,11 @@ Node 24 runs the TypeScript directly, so there is no build step. Use only erasab
 - `make test` runs the type check and the unit tests. It needs no Docker.
 - `make live` checks the running stack end to end. It stops ClickHouse for a few seconds.
 - `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH.
+- `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data.
 
-Entry points: `src/api/main.ts` (log ingest), `src/mock-provider/main.ts` (fake Anthropic API).
+Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.
+
+Entry points: `src/api/main.ts` (log ingest), `src/analyzer/run.ts` (impact analysis), `src/mock-provider/main.ts` (fake Anthropic API).
 
 `infra/clickhouse/init.sql` runs only on an empty volume. A schema change needs a manual `ALTER TABLE` on existing data.
 
