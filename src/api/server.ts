@@ -9,11 +9,13 @@ import { BranchSwitch } from './branch-switch.ts'
 import type { UsageStore } from './clickhouse.ts'
 import { reworkRoutes } from '../rework/routes.ts'
 import type { ChangeStore } from '../rework/store.ts'
+import { jobRoutes } from '../worker/routes.ts'
+import type { JobQueue } from '../worker/jobs.ts'
 import { parseBatch } from './llm-request.ts'
 
-export type ServerDeps = { ingestToken: string; usage: UsageStore; changes: ChangeStore; assets: AssetStore; logger?: boolean }
+export type ServerDeps = { ingestToken: string; usage: UsageStore; changes: ChangeStore; assets: AssetStore; jobs: JobQueue; logger?: boolean }
 
-export function buildServer({ ingestToken, usage, changes, assets, logger = false }: ServerDeps): FastifyInstance {
+export function buildServer({ ingestToken, usage, changes, assets, jobs, logger = false }: ServerDeps): FastifyInstance {
   const app = Fastify({ logger, bodyLimit: 32 * 1024 * 1024 })
   const expected = Buffer.from(`Bearer ${ingestToken}`)
 
@@ -61,6 +63,7 @@ export function buildServer({ ingestToken, usage, changes, assets, logger = fals
     })
 
     reworkRoutes(secured, changes, usage)
+    jobRoutes(secured, jobs)
   })
 
   // These routes need no ingest token. The asset routes check a personal token instead.

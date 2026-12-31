@@ -38,6 +38,7 @@ services:
     environment:
       OWNER_DATABASE_URL: postgres://codegate:${POSTGRES_PASSWORD:-codegate-local}@postgres:5432/codegate
       API_DB_PASSWORD: ${API_DB_PASSWORD:-codegate-api-local}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-codegate-worker-local}
       OLLAMA_URL: http://ollama:11434
     depends_on:
       postgres: { condition: service_healthy }
@@ -76,6 +77,23 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+
+  # Reads repos at the same path as on the host, read-only.
+  worker:
+    build: .
+    command: ["node", "src/worker/main.ts"]
+    environment:
+      DATABASE_URL: postgres://codegate_worker:${WORKER_DB_PASSWORD:-codegate-worker-local}@postgres:5432/codegate
+      # Git refuses a repo that belongs to another user unless its folder is listed.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: "*"
+    init: true
+    deploy: { replicas: 3 }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    volumes:
+      - ${REPOS_DIR:-${PWD}}:${REPOS_DIR:-${PWD}}:ro
 
   mock-provider:
     build: .

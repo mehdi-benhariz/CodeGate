@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { branchCost } from '../src/analyzer/cost.ts'
 import { createGit } from '../src/analyzer/git.ts'
@@ -11,18 +12,31 @@ import { readChanges } from '../src/rework/read-changes.ts'
 import { changesTable } from '../src/rework/table.ts'
 
 const usage = `Usage:
-  codegate analyze [--repo .] [--base main] [--head HEAD] [--json]   report what a branch affects
+  codegate analyze [--repo .] [--base main] [--head HEAD] [--json] [--remote]
+                                                                   report what a branch affects
   codegate sync    [--repo .] [--branch main] [--days 90]            record the history of a branch
   codegate changes [--repo .] [--json]                               list recorded changes with rework and AI cost`
 
 const string = (value) => ({ type: 'string', default: value })
 const json = { type: 'boolean', default: false }
 
+async function analyzeRemotely(git, repo, base, head) {
+  let job = await callApi('POST', '/jobs', { body: { repo, path: git.root(), base_sha: git.commit(base), head_sha: git.commit(head) } })
+  for (const deadline = Date.now() + 120_000; job.state === 'queued' || job.state === 'running'; ) {
+    if (Date.now() > deadline) throw new Error(`job ${job.id} is still ${job.state} after 2 minutes. Check "docker compose logs worker"`)
+    await sleep(300)
+    job = await callApi('GET', `/jobs/${job.id}`)
+  }
+  if (job.state === 'failed') throw new Error(job.error)
+  console.error(`Analyzed by ${job.owner}: ${job.files_parsed} files parsed, ${job.files_reused} reused.`)
+  return job.result
+}
+
 const commands = {
   analyze: {
-    options: { base: string('main'), head: string('HEAD'), json },
-    async run(git, repo, { base, head, json }) {
-      const report = await analyzeCommits(git, base, head)
+    options: { base: string('main'), head: string('HEAD'), json, remote: { type: 'boolean', default: false } },
+    async run(git, repo, { base, head, json, remote }) {
+      const report = remote ? await analyzeRemotely(git, repo, base, head) : await analyzeCommits(git, base, head)
       if (json) return JSON.stringify(report, null, 2)
       return renderMarkdown(report, ...(await Promise.all([branchCost(repo, git.branch(head)), pastRework(repo, report.changed_files)])))
     },

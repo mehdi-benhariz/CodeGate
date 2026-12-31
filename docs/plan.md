@@ -2,7 +2,7 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1, P2, P4, P5 and P6 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
+P1, P2, P4, P5, P6 and P7 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ P1, P2, P4, P5 and P6 are built. P3 is on its own branch, `p3-pr-comment`. Items
  GitHub Actions runner: `codegate analyze` ──► PR comment
 ```
 
-ClickHouse holds append-only request rows. Postgres holds everything that changes. The analyzer needs neither, so it runs in CI while the laptop is off. Workers arrive in P7.
+ClickHouse holds append-only request rows. Postgres holds everything that changes. The analyzer needs neither, so it runs in CI while the laptop is off. Workers run the same analyzer for `codegate analyze --remote`.
 
 ## Folder structure
 
@@ -82,7 +82,8 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 - `asset_versions (asset_id, version, content, sha256, created_by, created_at)`, never updated in place
 - `chunks (asset_id, position, text, tsv, embedding)`, only for the current version
 - `grants (asset_id, team_id, role)`
-- `jobs (id, kind, shard_key, dedupe_key, state, owner, lease_until)`
+- `jobs (id, repo, path, base_sha, head_sha, analyzer, state, owner, lease_until, attempts, result, error)`
+- `workers (id, heartbeat_at)`
 
 ## Data flow A: a pull request
 
@@ -279,16 +280,30 @@ Known limits:
 
 ### P7. Spread work with consistent hashing
 
-- [ ] Depends on: P4
-- [ ] Files: `src/worker/`, `docker-compose.yml`
-- [ ] Build: a ring with virtual nodes over live workers, with worker heartbeats in Postgres
-- [ ] Unit: with 10,000 keys, moving from 3 to 4 workers remaps about 25% of keys, and all of them move to the new worker
-- [ ] Live: kill one of 3 workers during 100 jobs. Every job has exactly one stored result
-- [ ] Perf: repo cache hit rate and total job time, ring against plain `SKIP LOCKED`. Report the result even if the ring loses
+- [x] Depends on: P4
+- [x] Files: `src/worker/`, `src/analyzer/run.ts`, `docker-compose.yml`, `bin/codegate`
+- [x] Build: a job queue in Postgres, a ring with virtual nodes over live workers, and heartbeats
+- [x] Result: `codegate analyze --remote` runs the analysis on one of three workers and prints the same report
+- [x] Unit: with 10,000 keys, moving from 3 to 4 workers remaps about 25% of keys, and all of them move to the new worker
+- [x] Live: kill one of 3 workers during 100 jobs. Every job has exactly one stored result
+- [x] Perf: file reuse and total job time, ring against plain `SKIP LOCKED` and against a simpler rule
 
-Plain `SKIP LOCKED` already balances jobs. The ring helps only because each worker keeps local clones and parsed files, so the same repo should return to the same worker. The shard key is the repo.
+A job is one impact analysis of two commits. The same commits and the same analyzer code give the same job, so a repeated request returns the stored result.
 
-The ring chooses the preferred worker, and the job lease decides who runs the job. Two workers may briefly disagree about the ring, and the lease keeps that safe. Another worker may take a job after a short wait, which also stops one busy repo from blocking its owner.
+The ring only suggests a worker. The lease in Postgres decides who runs a job. A worker first takes jobs of its own repos. After 2 seconds any idle worker may take a waiting job, which stops one busy repo from blocking its owner. A worker that dies loses its lease after 30 seconds, and its late answer is ignored. A job that stops 3 workers fails.
+
+Workers read repos through a read-only mount of `REPOS_DIR`, at the same path as on the host. They need no clones. What stays in memory is the parse result of each file, keyed by its content. The workers use the role `codegate_worker`, which cannot read assets, users or change history.
+
+What P7 showed, with 96 jobs over 12 repos of 150 files and 3 workers (average of 2 runs each):
+
+| Rule | Burst, total time | Steady, time per job | Files reused |
+| --- | --- | --- | --- |
+| Plain `SKIP LOCKED` | 8.1 s | 1.85 s | 63 to 67% |
+| Prefer repos already in memory | 5.5 s | 0.62 s | 78 to 87% |
+| Ring, then repos already in memory (used) | 6.1 s | 0.75 s | 84 to 85% |
+
+- The ring beats plain claiming. It does not beat the simpler rule, which needs no heartbeats and no list of workers. In these runs 3 workers could hold every repo in memory. The ring should help more when they cannot, which was not measured.
+- The ring stays because trying consistent hashing is a goal of this project. To drop it, remove `ring.ts` and the `workers` table, and let every worker take every repo.
 
 ### P8. Scan and harden the images
 

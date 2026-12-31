@@ -9,6 +9,7 @@ import { hashToken, postgresAssets } from '../src/assets/store.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { setUser } from '../src/db/users.ts'
 import { postgresChanges } from '../src/rework/store.ts'
+import { jobQueue } from '../src/worker/jobs.ts'
 import { withDatabase } from './database.ts'
 import { fakeEmbedder } from './fake-embedder.ts'
 
@@ -25,6 +26,7 @@ before(async () => {
         usage: { addRequests: async () => {}, addBranchSwitch: async () => {}, costOfLandings: async () => new Map() },
         changes: postgresChanges(api),
         assets: postgresAssets(api, fakeEmbedder),
+        jobs: jobQueue(api),
       })
       await setUser(owner, { id: 'ana', teams: ['payments'], token: 'ana' })
       await setUser(owner, { id: 'ben', teams: ['web'], token: 'ben' })
@@ -160,12 +162,12 @@ test('the database refuses what a buggy or hostile query from the API would try'
   await assert.rejects(asBen((tx) => tx`INSERT INTO asset_versions (asset_id, version, content, sha256, created_by) VALUES (${id}, 2, 'x', 'x', 'ana')`), /permission denied/)
 })
 
-test('every table the API can read has row-level security, except the repo history', async () => {
+test('every table the API can read has row-level security, except repo history and jobs', async () => {
   const open = await owner<{ name: string }[]>`
     SELECT relname AS name FROM pg_class
     WHERE relkind IN ('r', 'v', 'm', 'p') AND relnamespace = 'public'::regnamespace
       AND has_any_column_privilege('codegate_api', oid, 'SELECT') AND NOT relrowsecurity ORDER BY 1`
-  assert.deepEqual(open.map((table) => table.name), ['change_files', 'changes', 'repos'])
+  assert.deepEqual(open.map((table) => table.name), ['change_files', 'changes', 'jobs', 'repos'])
   const [role] = await owner`SELECT rolsuper, rolbypassrls, rolcreaterole FROM pg_roles WHERE rolname = 'codegate_api'`
   assert.deepEqual({ ...role }, { rolsuper: false, rolbypassrls: false, rolcreaterole: false })
 })
@@ -235,6 +237,6 @@ test('MCP updates once per expected version, warns, and reads long text in parts
 test('migrating again changes nothing', async () => {
   const applied = () => owner`SELECT * FROM migrations ORDER BY name`
   const first = [...(await applied())]
-  await migrate(owner, process.env.API_DB_PASSWORD || 'codegate-api-local')
+  await migrate(owner)
   assert.deepEqual([...(await applied())], first)
 })

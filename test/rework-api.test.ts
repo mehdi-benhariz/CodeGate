@@ -27,6 +27,7 @@ function setup(over: { changes?: Partial<ChangeStore>; costOfLandings?: UsageSto
       costOfLandings: over.costOfLandings ?? (async () => new Map([['a'.repeat(40), { usd: 0.5, requests: 3, unpriced: 1 }]])),
     },
     assets: { asUser: async () => assert.fail('not used here') },
+    jobs: { add: async () => assert.fail('not used here'), get: async () => assert.fail('not used here') },
     changes: { replaceAll: async (repo, changes) => void repos.set(repo, changes), list: async (repo) => repos.get(repo), ...over.changes },
   })
   return async (method: 'GET' | 'PUT', url: string, payload?: unknown, token = 'right') => {
@@ -81,6 +82,7 @@ test('the OpenAPI document lists every route a client can call', async () => {
     usage: { addRequests: async () => {}, addBranchSwitch: async () => {}, costOfLandings: async () => new Map() },
     changes: { replaceAll: async () => {}, list: async () => undefined },
     assets: { asUser: async () => assert.fail('not used here') },
+    jobs: { add: async () => assert.fail('not used here'), get: async () => assert.fail('not used here') },
   })
   const { paths } = (await app.inject('/openapi.json')).json()
   assert.deepEqual(Object.keys(paths).sort(), [
@@ -92,6 +94,8 @@ test('the OpenAPI document lists every route a client can call', async () => {
     '/healthz',
     '/ingest/branch-switch',
     '/ingest/litellm',
+    '/jobs',
+    '/jobs/{id}',
     '/repos/{repo}/changes',
     '/repos/{repo}/files',
   ])
