@@ -11,6 +11,10 @@ test('finds secrets and hidden text on the right line, and never repeats the sec
   assert.doesNotMatch(JSON.stringify(checkCompliance(content)), new RegExp(key))
 })
 
+test('a personal token of CodeGate counts as a secret', () => {
+  assert.deepEqual(found(`use sk-cg_${'a1_'.repeat(14)}b`), ['secret:1 blocks'])
+})
+
 test('comments and email addresses are reported but do not block', () => {
   assert.deepEqual(found('ask team@example.com\n<!-- note -->'), ['email-address:1', 'html-comment:2'])
 })

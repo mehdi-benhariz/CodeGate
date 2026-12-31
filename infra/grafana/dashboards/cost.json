@@ -212,13 +212,63 @@
       "options": {}
     },
     {
+      "id": 7,
+      "type": "table",
+      "title": "Cost by person",
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT multiIf(user_id = 'default_user_id', '(shared key)', user_id = '', '(unknown)', user_id) AS person, count() AS requests, sum(cost_usd) AS cost_usd FROM codegate.requests WHERE $__timeFilter(ts) GROUP BY person ORDER BY cost_usd DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost_usd"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
       "id": 5,
       "type": "timeseries",
       "title": "Cost over time by repo",
       "gridPos": {
-        "x": 0,
+        "x": 8,
         "y": 15,
-        "w": 24,
+        "w": 16,
         "h": 8
       },
       "datasource": {

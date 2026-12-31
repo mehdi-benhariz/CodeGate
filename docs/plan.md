@@ -2,11 +2,10 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1 to P8 are built. These things are open:
+P1 to P9 are built. These things are open:
 
 - The pull request comment has never run on GitHub. It was only rehearsed locally. The test and scan jobs passed there on 2026-12-31, in 57 s together.
 - No request has gone to a real model yet, because that needs an `ANTHROPIC_API_KEY`. All tests use the mock model.
-- Every proxied request is recorded under one user, because `bin/cg-claude` uses the shared LiteLLM key. Cost per person needs one LiteLLM key for each user.
 
 Items marked "to prove" are assumptions that the named PR must test.
 
@@ -22,6 +21,7 @@ Items marked "to prove" are assumptions that the named PR must test.
 | Search | Postgres full-text search plus pgvector | Permissions and content stay in one database, so one query applies both |
 | Change history | Read from the local git clone with `codegate sync` | Needs no token, no polling and no public URL, and works for any git host |
 | LiteLLM logs | LiteLLM posts batches to the CodeGate API, which writes to ClickHouse | LiteLLM callbacks that run inside the proxy must be Python. Its `generic_api` callback only needs an HTTP endpoint |
+| Identity at the proxy | One LiteLLM key per user, which is the same token that opens the assets | The key decides who pays, so a header cannot claim another name. One token is easier to handle than two |
 | First language to analyze | TypeScript and JavaScript only | Each language needs its own import resolution, and CodeGate can then analyze itself |
 
 ## Architecture
@@ -85,6 +85,7 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 - `repos (repo, synced_at)`
 - `changes (repo, sha, title, branch, landed_at, ai_assisted, commits, reverts)`
 - `change_files (repo, sha, path, added, rewritten)`
+- A separate database `litellm` holds the LiteLLM keys. LiteLLM's role has no rights in the CodeGate database
 - `users (id, token_hash)`, `teams (id)`, `memberships (user_id, team_id)`
 - `assets (id, team_id, kind, name, current_version)`
 - `asset_versions (asset_id, version, content, sha256, created_by, created_at)`, never updated in place
@@ -339,6 +340,26 @@ What P8 showed:
 - The first run of the real Ollama container was too slow to use. Docker has no GPU on a Mac, and the default build of the model has no fast path on this processor. The 8-bit build embeds 4 long chunks in 0.37 s instead of 8.7 s, and a query in 33 ms instead of 174 ms. It answers 27 of the 30 test questions instead of 28.
 - Ollama also starts a thread on every core. On a busy computer one query then took 4 to 5 s, so CodeGate asks for half the cores.
 - A worker can read every file inside `REPOS_DIR`, including a `.env` file. It has no use for them, so keep secrets out of that folder where you can.
+
+### P9. Show cost per person
+
+- [x] Depends on: P5, P8
+- [x] Files: `src/db/proxy-key.ts`, `src/db/admin.ts`, `src/db/migrate.ts`, `bin/cg-claude`, `docker-compose.yml`, `infra/litellm/`, `infra/grafana/`
+- [x] Build: `make user` and `make seed` give each user a LiteLLM key, and the dashboard has a table "Cost by person"
+- [x] Unit: `bin/cg-claude` signs in with the personal token, or with the shared key when there is none
+- [x] Unit: LiteLLM's database role can read no CodeGate table
+- [x] Live: the requests of two users count under the right user
+- [x] Live: a replaced token is refused at once, and a user's key cannot create other keys
+- [x] Perf: `make down` and `make up`. Fails above 60 s
+
+What P9 showed:
+
+- `make up` after `make down` took 24 s. LiteLLM created its 104 tables on the first start, and the upgrade of a running stack also took 24 s.
+- LiteLLM remembers a key for 60 s. In a longer Postgres outage it refuses personal keys with 503, while the shared key keeps working. Seven seconds after Postgres was back, personal keys worked again.
+- The LiteLLM setting `allow_requests_on_db_unavailable` would avoid that, but in a test it let a made-up key through, even after the database was back. It stays off.
+- LiteLLM accepts only keys that start with `sk-` and have at least 16 characters, so tokens now start with `sk-cg_`. A token from before P9 has no LiteLLM key. Run `make user` again for that user.
+- LiteLLM sees each token, because it is the key. Someone who controls the LiteLLM container could therefore also read the assets of its users.
+- Cost per team is not reported, because a user can be in several teams.
 
 ## Supply chain rules from P1 on
 

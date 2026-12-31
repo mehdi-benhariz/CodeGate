@@ -47,7 +47,8 @@ const child = spawn(process.env.CLAUDE_BIN ?? 'claude', [...mcpArgs, ...process.
   env: {
     ...process.env,
     ANTHROPIC_BASE_URL: process.env.CODEGATE_PROXY_URL ?? 'http://127.0.0.1:4000',
-    ANTHROPIC_AUTH_TOKEN: process.env.LITELLM_MASTER_KEY ?? 'sk-codegate-local',
+    // A personal token is also a LiteLLM key, which records the cost under that person.
+    ANTHROPIC_AUTH_TOKEN: process.env.CODEGATE_TOKEN || process.env.LITELLM_MASTER_KEY || 'sk-codegate-local',
     ANTHROPIC_CUSTOM_HEADERS: [process.env.ANTHROPIC_CUSTOM_HEADERS, attributionHeader({ repo, branch, launch })]
       .filter(Boolean)
       .join('\n'),

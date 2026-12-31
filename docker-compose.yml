@@ -47,7 +47,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # Only this container holds the owner password. The API connects as a role that row-level security applies to.
+  # Only this container holds the owner password, and only it and LiteLLM hold the proxy's master key. The API connects as a role that row-level security applies to.
   migrate:
     <<: *codegate
     command: ["node", "src/db/admin.ts", "migrate"]
@@ -55,6 +55,9 @@ services:
       OWNER_DATABASE_URL: postgres://codegate:${POSTGRES_PASSWORD:-codegate-local}@postgres:5432/codegate
       API_DB_PASSWORD: ${API_DB_PASSWORD:-codegate-api-local}
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-codegate-worker-local}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD:-litellm-local}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-codegate-local}
       OLLAMA_URL: http://ollama:11434
     depends_on:
       postgres: { condition: service_healthy }
@@ -130,6 +133,7 @@ services:
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       HOME: /tmp
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:-litellm-local}@postgres:5432/litellm
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-codegate-local}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CODEGATE_INGEST_URL: http://api:8080/ingest/litellm
@@ -139,6 +143,7 @@ services:
       - ./infra/litellm/config.yaml:/app/config.yaml:ro
     depends_on:
       api: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       mock-provider: { condition: service_healthy }
     ports: ["127.0.0.1:4000:4000"]
     healthcheck:
