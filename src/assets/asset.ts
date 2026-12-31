@@ -24,17 +24,17 @@ export type VersionInfo = z.infer<typeof VersionInfo>
 export const AssetVersion = Asset.extend({ ...VersionInfo.shape, content: z.string() })
 export type AssetVersion = z.infer<typeof AssetVersion>
 
-export const NewAsset = z.object({ team: z.string().min(1), kind: AssetKind, name: text(200), content: text(1_000_000) })
+export const NewAsset = z.object({ team: z.string().min(1), kind: AssetKind, name: text(200), content: text(200_000) })
 export type NewAsset = z.infer<typeof NewAsset>
 
 export const NewVersion = z.object({
   expected_version: Version.describe('The version the new content is based on. The update fails if the asset has moved on.'),
-  content: text(1_000_000),
+  content: text(200_000),
 })
 export type NewVersion = z.infer<typeof NewVersion>
 
 export const Search = z.object({
-  q: text(500).describe('Every word must match. Use "or", quotes and a leading minus as in a web search.'),
+  q: text(500).describe('A question, or an exact name or code.'),
   kind: AssetKind.optional(),
   limit: z.coerce.number().int().min(1).max(50).default(10),
 })

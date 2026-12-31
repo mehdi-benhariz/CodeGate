@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import swagger from '@fastify/swagger'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
+import { mcpRoute } from '../assets/mcp.ts'
 import { assetRoutes } from '../assets/routes.ts'
 import type { AssetStore } from '../assets/store.ts'
 import { BranchSwitch } from './branch-switch.ts'
@@ -66,6 +67,7 @@ export function buildServer({ ingestToken, usage, changes, assets, logger = fals
   app.register(async (open) => {
     open.get('/healthz', { logLevel: 'warn' }, async () => ({ ok: true }))
     assetRoutes(open, assets)
+    mcpRoute(open, assets)
   })
 
   return app

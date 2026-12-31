@@ -1,5 +1,6 @@
 import postgres from 'postgres'
 import { z } from 'zod'
+import { ollama } from '../assets/embed.ts'
 import { postgresAssets } from '../assets/store.ts'
 import { postgresChanges } from '../rework/store.ts'
 import { clickHouseStore } from './clickhouse.ts'
@@ -11,6 +12,7 @@ const env = z
     INGEST_TOKEN: z.string().min(1),
     CLICKHOUSE_URL: z.url(),
     DATABASE_URL: z.string().min(1),
+    OLLAMA_URL: z.url(),
     CLICKHOUSE_USER: z.string().min(1),
     CLICKHOUSE_PASSWORD: z.string().min(1),
   })
@@ -20,7 +22,7 @@ const sql = postgres(env.DATABASE_URL, { onnotice: () => {}, connect_timeout: 5 
 
 const app = buildServer({
   changes: postgresChanges(sql),
-  assets: postgresAssets(sql),
+  assets: postgresAssets(sql, ollama(env.OLLAMA_URL)),
   ingestToken: env.INGEST_TOKEN,
   usage: clickHouseStore({
     url: env.CLICKHOUSE_URL,

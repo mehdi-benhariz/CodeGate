@@ -17,4 +17,9 @@ test('no chunk exceeds the limit, and no word or emoji is lost or cut', () => {
   assert.ok(pieces.every((part) => part.length <= MAX_CHUNK && part.isWellFormed()))
 })
 
+test('a comment inside a code block is not a heading', () => {
+  const content = '# Run\n\n```sh\n# install\n\nnpm ci\n```\n\ndone\n\n# Next'
+  assert.deepEqual(chunk(content), [content.slice(0, -'\n\n# Next'.length), '# Next'])
+})
+
 test('blank content has no chunks', () => assert.deepEqual(chunk(' \n\n '), []))

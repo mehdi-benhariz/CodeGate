@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { attributionHeader } from '../src/attribution.ts'
 import type { Change } from '../src/rework/change.ts'
 
@@ -153,12 +154,34 @@ try {
   const created = await api('POST', '/assets', { team: 'payments', kind: 'doc', name: repo, content: `Only ${word}.` }, 'ana-local')
   assert.equal(created.status, 201)
   const share = `/assets/${created.body.id}/shares/web`
-  assert.deepEqual([await search('ana-local', word), await search('ben-local', word)], [[created.body.id], []])
+  const finds = async (token: string) => (await search(token, word)).includes(created.body.id)
+  assert.deepEqual([await finds('ana-local'), await finds('ben-local')], [true, false])
   assert.equal((await api('PUT', share, { role: 'viewer' }, 'ana-local')).status, 204)
-  assert.deepEqual(await search('ben-local', word), [created.body.id])
+  assert.equal(await finds('ben-local'), true)
   assert.equal((await api('DELETE', share, undefined, 'ana-local')).status, 204)
-  assert.deepEqual(await search('ben-local', word), [])
+  assert.equal(await finds('ben-local'), false)
   console.log('ok  two users get different results, and a removed share disappears from the next search')
+
+  const ask = async (token: string): Promise<string[]> => {
+    const client = new Client({ name: 'live', version: '1' })
+    await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:8080/mcp'), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+    const result: any = await client.callTool({ name: 'search_assets', arguments: { q: 'How often may we try to charge a card again?' } })
+    await client.close()
+    return result.structuredContent.hits.map((hit: any) => hit.name)
+  }
+  const [forAna, forBen] = [await ask('ana-local'), await ask('ben-local')]
+  assert.equal(forAna[0], 'Payments retry policy')
+  assert.ok(!forBen.includes('Payments retry policy'))
+  console.log('ok  over MCP, a question in other words finds the policy for Ana and not for Ben')
+
+  compose('stop', 'ollama')
+  try {
+    assert.equal((await api('GET', '/assets?q=retry', undefined, 'ana-local')).status, 503)
+    assert.equal((await api('GET', '/assets/00000000-0000-4000-8000-000000000001', undefined, 'ana-local')).status, 200)
+    console.log('ok  without the embedding model, search answers 503 and reading still works')
+  } finally {
+    compose('up', '-d', '--no-deps', '--wait', 'ollama')
+  }
 
   compose('stop', 'postgres')
   try {
@@ -168,7 +191,7 @@ try {
     assert.equal((await api('POST', '/ingest/litellm', duplicate)).status, 200)
     console.log(`ok  without Postgres the API answers 503 after ${Date.now() - started} ms and still records cost`)
   } finally {
-    compose('up', '-d', '--wait', 'postgres')
+    compose('up', '-d', '--no-deps', '--wait', 'postgres')
   }
   await eventually('the recorded history after a Postgres restart', async () => (await api('GET', path)).status === 200)
   assert.deepEqual((await api('GET', path)).body, answers[0])
@@ -190,7 +213,7 @@ try {
     assert.equal(lost.length > 0, true)
     console.log('ok  the AI reply succeeds during an outage, and the log names the lost request', { reply: JSON.parse(reply).id, lost })
   } finally {
-    compose('up', '-d', '--wait', 'clickhouse')
+    compose('up', '-d', '--no-deps', '--wait', 'clickhouse')
   }
   await sleep(6_000)
   console.log('info rows for the outage request after recovery:', await sql(`SELECT count() FROM codegate.llm_requests FINAL WHERE repo = '${repo}' AND branch = 'outage'`))

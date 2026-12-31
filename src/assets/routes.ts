@@ -3,16 +3,18 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { unavailable } from '../api/errors.ts'
 import { AssetVersion, NewAsset, NewVersion, Search, SearchHit, SharedRole, VersionInfo } from './asset.ts'
-import { Refused, type Assets, type AssetStore } from './store.ts'
+import { Refused } from './errors.ts'
+import type { Assets, AssetStore } from './store.ts'
 
 const Id = z.object({ id: z.uuid() })
 const Share = Id.extend({ team: z.string().min(1) })
 
+export const bearerToken = (request: FastifyRequest): string => request.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? ''
+
 export function assetRoutes(app: FastifyInstance, store: AssetStore): void {
   const typed = app.withTypeProvider<ZodTypeProvider>()
   const asCaller = <T>(request: FastifyRequest, use: (assets: Assets) => Promise<T>): Promise<T> => {
-    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? ''
-    return store.asUser(token, use).catch((err: unknown) => {
+    return store.asUser(bearerToken(request), use).catch((err: unknown) => {
       if (err instanceof Refused) throw err
       return unavailable(err)
     })
