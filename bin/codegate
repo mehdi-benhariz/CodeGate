@@ -7,12 +7,12 @@ import { renderMarkdown } from '../src/analyzer/report.ts'
 import { analyzeCommits } from '../src/analyzer/run.ts'
 import { repoName } from '../src/attribution.ts'
 import { callApi, reasonOf } from '../src/client.ts'
-import { pastRework } from '../src/rework/past-rework.ts'
+import { HISTORY_DAYS, pastRework, pastReworkFromGit } from '../src/rework/past-rework.ts'
 import { readChanges } from '../src/rework/read-changes.ts'
 import { changesTable } from '../src/rework/table.ts'
 
 const usage = `Usage:
-  codegate analyze [--repo .] [--base main] [--head HEAD] [--json] [--remote]
+  codegate analyze [--repo .] [--base main] [--head HEAD] [--json] [--remote | --offline]
                                                                    report what a branch affects
   codegate sync    [--repo .] [--branch main] [--days 90]            record the history of a branch
   codegate changes [--repo .] [--json]                               list recorded changes with rework and AI cost`
@@ -34,15 +34,17 @@ async function analyzeRemotely(git, repo, base, head) {
 
 const commands = {
   analyze: {
-    options: { base: string('main'), head: string('HEAD'), json, remote: { type: 'boolean', default: false } },
-    async run(git, repo, { base, head, json, remote }) {
+    options: { base: string('main'), head: string('HEAD'), json, remote: { type: 'boolean', default: false }, offline: { type: 'boolean', default: false } },
+    async run(git, repo, { base, head, json, remote, offline }) {
+      if (remote && offline) throw new Error('--remote needs the API, so it cannot be used with --offline')
       const report = remote ? await analyzeRemotely(git, repo, base, head) : await analyzeCommits(git, base, head)
       if (json) return JSON.stringify(report, null, 2)
+      if (offline) return renderMarkdown(report, undefined, await pastReworkFromGit(git, git.commit(base), report.changed_files))
       return renderMarkdown(report, ...(await Promise.all([branchCost(repo, git.branch(head)), pastRework(repo, report.changed_files)])))
     },
   },
   sync: {
-    options: { branch: string('main'), days: string('90') },
+    options: { branch: string('main'), days: string(String(HISTORY_DAYS)) },
     async run(git, repo, { branch, days }) {
       if (!/^[1-9]\d*$/.test(days)) throw new Error(`--days must be a whole number above 0, not "${days}"`)
       const changes = await readChanges(git, git.commit(branch), Number(days))

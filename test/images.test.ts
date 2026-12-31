@@ -20,3 +20,9 @@ test('every port is open to this computer only', () => {
   assert.ok(ports.length >= 5, `found only ${ports.length} ports`)
   assert.deepEqual(ports.filter((port) => !port.startsWith('127.0.0.1:')), [])
 })
+
+test('every GitHub action is pinned by commit', () => {
+  const uses = [...read('.github/workflows/ci.yml').matchAll(/uses:\s*(\S+)/g)].map((match) => match[1]!)
+  assert.ok(uses.length >= 6, `found only ${uses.length} actions`)
+  assert.deepEqual(uses.filter((action) => !/^[\w./-]+@[0-9a-f]{40}$/.test(action)), [])
+})

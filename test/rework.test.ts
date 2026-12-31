@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { pastReworkFromGit } from '../src/rework/past-rework.ts'
 import { readChanges } from '../src/rework/read-changes.ts'
 import { fileHistories, scoreRework } from '../src/rework/score.ts'
 import { withEmptyRepo } from './repo.ts'
@@ -88,4 +89,16 @@ test('lockfiles do not count', () =>
     const rework = scoreRework(changes, find(changes, sha), new Date())
     assert.deepEqual([rework.lines_added, rework.lines_rewritten, rework.follow_ups], [1, 0, []])
     assert.deepEqual(fileHistories(changes, new Date()).map((file) => file.path), ['a.ts'])
+  }))
+
+test('past rework read from git leaves out the branch itself and files it did not change', () =>
+  withEmptyRepo(async (repo) => {
+    repo.commit({ 'a.ts': lines('one', 'two'), 'b.ts': lines('three') }, { daysAgo: 9 })
+    repo.commit({ 'a.ts': lines('one', 'changed'), 'b.ts': lines('four') }, { daysAgo: 8 })
+    repo.git('switch', '-q', '-c', 'feature')
+    repo.commit({ 'a.ts': lines('new') }, { daysAgo: 1 })
+    assert.deepEqual(await pastReworkFromGit(repo.read, 'main', ['a.ts']), {
+      kind: 'known',
+      files: [{ path: 'a.ts', changes: 2, lines_added: 3, lines_rewritten: 1, reverted: 0 }],
+    })
   }))
