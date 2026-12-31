@@ -17,7 +17,7 @@ Node 24 runs the TypeScript directly, so there is no build step. Write `.ts` in 
 - `make demo` runs `make seed` and adds 28 days of made-up usage and history for `demo/shop` and `demo/app`. It counts towards the dashboard totals until `make demo-remove`.
 - `make scan` builds the CodeGate image and fails on a high or critical finding that has a fix. `make scan-others` reports on the other images in about 2 minutes.
 - `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH. Set `CODEGATE_TOKEN` to a user token to give Claude the asset tools.
-- `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data, or `--remote` to run it on a worker. Workers see only repos inside `REPOS_DIR`, an absolute path that defaults to this repo. Set it in `.env` and run `make up`.
+- `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data, `--remote` to run it on a worker, or `--offline` to leave out AI cost and read past rework from git without the stack. Workers see only repos inside `REPOS_DIR`, an absolute path that defaults to this repo. Set it in `.env` and run `make up`.
 - `bin/codegate sync --repo <path>` records the last 90 days of `main` with its rework. `bin/codegate changes --repo <path>` lists them with their AI cost. Both need the stack.
 
 Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.

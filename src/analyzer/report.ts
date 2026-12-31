@@ -35,7 +35,14 @@ function historyLine({ path, changes, lines_added, lines_rewritten, reverted }: 
     (reverted > 0 ? `, ${reverted} reverted` : '')
 }
 
-export function renderMarkdown(report: ImpactReport, cost: BranchCost, past: PastRework): string {
+function costLines(cost: BranchCost | undefined): string[] {
+  if (!cost) return []
+  if (cost.kind === 'unavailable') return ['', `AI cost for this branch: not available (${cost.reason.split('\n')[0]}).`]
+  const unpriced = cost.unpriced > 0 ? ` ${plural(cost.unpriced, 'request')} had no known price.` : ''
+  return ['', `AI cost for this branch: $${cost.cost_usd.toFixed(4)} over ${plural(cost.requests, 'request')}, proxied traffic only.${unpriced}`]
+}
+
+export function renderMarkdown(report: ImpactReport, cost: BranchCost | undefined, past: PastRework): string {
   const reworked = past.kind === 'known' ? past.files.filter((file) => file.lines_rewritten > 0 || file.reverted > 0) : []
   const of = (kind: Impact['kind']) => report.impacted.filter((impact) => impact.kind === kind)
   const [endpoints, pages, tests, other] = [of('endpoint'), of('page'), of('test'), of('code')]
@@ -50,11 +57,7 @@ export function renderMarkdown(report: ImpactReport, cost: BranchCost, past: Pas
     '',
     `May affect ${plural(endpoints.length, 'endpoint')}, ${plural(pages.length, 'page')}, ` +
       `${plural(tests.length, 'test file')} and ${plural(other.length, 'other symbol')} in ${plural(files.size, 'file')}.`,
-    '',
-    cost.kind === 'unavailable'
-      ? `AI cost for this branch: not available (${cost.reason.split('\n')[0]}).`
-      : `AI cost for this branch: $${cost.cost_usd.toFixed(4)} over ${plural(cost.requests, 'request')}, proxied traffic only.` +
-        (cost.unpriced > 0 ? ` ${plural(cost.unpriced, 'request')} had no known price.` : ''),
+    ...costLines(cost),
     '',
     past.kind === 'unavailable'
       ? `Past rework of the changed files: not available (${past.reason.split('\n')[0]}).`
