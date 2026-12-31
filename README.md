@@ -125,6 +125,6 @@ The analyzer parses code with Tree-sitter and follows imports and direct calls. 
 - Only traffic through the proxy is counted.
 - All requests are recorded under one user, so there is no cost per person yet.
 - Only the mock model has been tested. No request has gone to a real Claude model yet.
-- The GitHub workflow has been rehearsed locally but has not run on GitHub yet.
+- The test and scan jobs pass on GitHub. The pull request comment has only been rehearsed locally.
 - The analyzer misses calls through interfaces, callbacks and computed properties.
 - CodeGate is built for local use. Every port is bound to `127.0.0.1`, and the default passwords in `docker-compose.yml` are public.

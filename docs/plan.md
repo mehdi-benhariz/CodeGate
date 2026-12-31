@@ -4,7 +4,7 @@ CodeGate records what AI coding costs, shows what each pull request can break, a
 
 P1 to P8 are built. These things are open:
 
-- The workflow with the pull request comment and the image scan has never run on GitHub. It was only rehearsed locally.
+- The pull request comment has never run on GitHub. It was only rehearsed locally. The test and scan jobs passed there on 2026-12-31, in 57 s together.
 - No request has gone to a real model yet, because that needs an `ANTHROPIC_API_KEY`. All tests use the mock model.
 - Every proxied request is recorded under one user, because `bin/cg-claude` uses the shared LiteLLM key. Cost per person needs one LiteLLM key for each user.
 
