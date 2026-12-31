@@ -1,4 +1,4 @@
-.PHONY: up migrate index down seed user test test-db bench-ring live logs
+.PHONY: up migrate index down seed user demo demo-remove test test-db bench-ring live scan scan-others logs
 
 up:
 	docker compose up -d --wait clickhouse
@@ -23,6 +23,15 @@ seed:
 user:
 	@docker compose run --rm --no-deps migrate node src/db/admin.ts user "$(NAME)" "$(TEAMS)"
 
+# Adds the demo users and assets, plus 28 days of made-up usage in the repos demo/shop and demo/app. Safe to repeat.
+demo: seed
+	node scripts/demo.ts
+
+# Removes the made-up usage, because it counts towards the totals on the dashboard.
+demo-remove:
+	docker compose exec -T clickhouse clickhouse-client -u codegate --password "$${CLICKHOUSE_PASSWORD:-codegate-local}" --query "DELETE FROM codegate.llm_requests WHERE repo IN ('demo/shop', 'demo/app')"
+	docker compose exec -T postgres psql -U codegate -c "DELETE FROM repos WHERE repo IN ('demo/shop', 'demo/app')"
+
 down:
 	docker compose down
 
@@ -42,6 +51,15 @@ bench-ring:
 
 live:
 	node scripts/live.ts
+
+# Fails on a high or critical finding in the CodeGate image that has a fix.
+scan:
+	docker compose build -q api
+	node scripts/scan.ts
+
+# Reports on the images that CodeGate cannot patch. Takes a few minutes.
+scan-others:
+	node scripts/scan.ts --others
 
 logs:
 	docker compose logs -f api litellm

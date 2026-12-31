@@ -94,6 +94,13 @@ function litellmRecord(id: string, branch: string, at: Date): unknown {
 const total = (rows: DashboardRow[]) => rows.reduce((sum, row) => sum + row.requests, 0)
 
 try {
+  const locked = ['api', 'worker', 'mock-provider', 'litellm', 'grafana']
+  for (const service of locked) {
+    const state = compose('exec', '-T', service, 'sh', '-c', 'id -u; grep -E "^(CapBnd|NoNewPrivs)" /proc/1/status; grep " / " /proc/mounts')
+    assert.match(state, /^[1-9]\d*\nCapBnd:\s0+\nNoNewPrivs:\s1\n\S+ \/ \S+ ro,/, `${service} is not locked down: ${state}`)
+  }
+  console.log(`ok  ${locked.join(', ')} run as a normal user, with no special rights and a read-only filesystem`)
+
   await Promise.all([askMock('feat/a'), askMock('feat/a'), askMock('fix/b')])
   await eventually('3 requests on the dashboard', async () => total(await dashboardRows()) >= 3)
   await sleep(3_000)
