@@ -4,7 +4,7 @@ CodeGate shows what AI coding costs, what each pull request can break, and how m
 
 > **This is a learning project.** I built it to test [pstack](https://github.com/cursor/plugins/tree/main/pstack), a set of engineering skills for AI coding agents. It is not meant for production use.
 
-- **AI cost by repo, branch and model.** Claude Code runs through a local [LiteLLM](https://docs.litellm.ai) proxy, and a Grafana dashboard shows the spend. Prompts and responses are not stored.
+- **AI cost by repo, branch, model and person.** Claude Code runs through a local [LiteLLM](https://docs.litellm.ai) proxy, and a Grafana dashboard shows the spend. Prompts and responses are not stored.
 - **Impact reports.** For TypeScript and JavaScript repos, `codegate analyze` lists the endpoints, pages, tests and other code that a branch may affect. It also flags forbidden imports and undeclared packages.
 - **Rework tracking.** `codegate sync` reads the git history and measures how many of each change's added lines were rewritten or deleted within 14 days.
 - **Shared prompts, policies and docs.** Claude can search and update them over MCP. Postgres row-level security limits each user to what their teams may see.
@@ -68,15 +68,18 @@ The mock model only returns placeholder answers. To use real Claude models, put 
 
 `make demo-remove` deletes the made-up usage. `make down` stops the stack and keeps the data.
 
-### Give Claude the shared assets
+### Give each person a token
 
-`make demo` creates two users, `ana` in team `payments` and `ben` in team `web`. Pass a user's token to give Claude that user's access:
+`make user NAME=sam TEAMS=payments,web` adds a user and prints a token once. Run it again to replace the token or the teams. `make demo` creates two users: `ana` in team `payments` and `ben` in team `web`.
 
 ```sh
-CODEGATE_TOKEN=ana-local bin/cg-claude
+CODEGATE_TOKEN=sk-demo-ana-local bin/cg-claude --model mock-sonnet
 ```
 
-This needs a real model. `make user NAME=sam TEAMS=payments,web` adds your own user and prints the token once.
+The token does two things:
+
+- **Cost:** it is the person's own LiteLLM key, so the dashboard shows their cost under their name. Without a token, `cg-claude` uses the shared key, and the cost appears as `(shared key)`.
+- **Shared assets:** it gives Claude that person's access to prompts, policies and docs. Claude needs a real model to use them, because the mock model never calls a tool.
 
 ## Commands
 
@@ -115,7 +118,7 @@ The `impact` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) is se
                     │
                     ▼
                 Postgres ◄──── 3 workers
-                changes, assets, permissions, jobs
+                changes, assets, permissions, jobs, LiteLLM keys
 ```
 
 The analyzer parses code with Tree-sitter and follows imports and direct calls. Workers share analysis jobs through a Postgres queue, and consistent hashing sends each repo to the worker that likely has it in memory.
@@ -125,7 +128,8 @@ The analyzer parses code with Tree-sitter and follows imports and direct calls. 
 ## Current limits
 
 - Only traffic through the proxy is counted.
-- All requests are recorded under one user, so there is no cost per person yet.
+- Anyone on the computer can still use the shared key, so cost per person relies on people using their own token.
+- If Postgres is down for more than a minute, personal tokens are refused until it is back. The shared key keeps working.
 - Only the mock model has been tested. No request has gone to a real Claude model yet.
 - The test and scan jobs pass on GitHub. The pull request comment has only been rehearsed locally.
 - The analyzer misses calls through interfaces, callbacks and computed properties.

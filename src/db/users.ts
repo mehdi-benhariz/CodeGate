@@ -1,8 +1,10 @@
 import type { Sql } from 'postgres'
 import { hashToken } from '../assets/store.ts'
 
+export type User = { id: string; teams: string[]; token: string }
+
 // Sets the user's teams and token to exactly these values, so the old token stops working.
-export async function setUser(sql: Sql, user: { id: string; teams: string[]; token: string }): Promise<void> {
+export async function setUser(sql: Sql, user: User): Promise<void> {
   const teams = [...new Set(user.teams)]
   await sql.begin(async (tx) => {
     await tx`INSERT INTO teams (id) SELECT unnest(${teams}::text[]) ON CONFLICT DO NOTHING`

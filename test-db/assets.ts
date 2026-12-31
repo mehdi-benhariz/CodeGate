@@ -142,6 +142,11 @@ test('a wrong token, the ingest token and a replaced token are all refused', asy
   assert.deepEqual([(await call('dan-1', 'GET', '/assets?q=retry')).status, (await call('dan-2', 'GET', '/assets?q=retry')).status], [401, 200])
 })
 
+test('LiteLLM has its own database and can read no table of this one', async () => {
+  const readable = await owner`SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'v') AND has_table_privilege('litellm', oid, 'SELECT')`
+  assert.deepEqual([...readable], [])
+})
+
 test('the database refuses what a buggy or hostile query from the API would try', async () => {
   const id = await create()
   assert.deepEqual([...(await api`SELECT id FROM assets`)], [], 'no user, no rows')

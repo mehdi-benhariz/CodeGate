@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { attributionHeader } from '../src/attribution.ts'
+import { demoUsers } from '../src/db/seed.ts'
 import type { Change } from '../src/rework/change.ts'
 
 const env = (name: string, fallback: string) => process.env[name] || fallback
@@ -12,15 +13,17 @@ const proxyKey = env('LITELLM_MASTER_KEY', 'sk-codegate-local')
 const ingestToken = env('INGEST_TOKEN', 'ingest-local')
 const clickhousePassword = env('CLICKHOUSE_PASSWORD', 'codegate-local')
 const repo = `verify/run-${Date.now()}`
+const tempUser = `verify-${Date.now()}`
+const [ana, ben] = demoUsers.map((user) => user.token) as [string, string]
 
 const compose = (...args: string[]) =>
   execFileSync('docker', ['compose', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 
-async function askMock(branch: string, launch = ''): Promise<string> {
+async function sendMock(branch: string, key: string, launch = ''): Promise<{ status: number; body: string }> {
   const [name, value] = attributionHeader({ repo, branch, launch }).split(/: (.*)/s) as [string, string]
   const response = await fetch('http://127.0.0.1:4000/v1/messages', {
     method: 'POST',
-    headers: { connection: 'close', authorization: `Bearer ${proxyKey}`, 'content-type': 'application/json', [name]: value },
+    headers: { connection: 'close', authorization: `Bearer ${key}`, 'content-type': 'application/json', [name]: value },
     body: JSON.stringify({
       model: 'mock-sonnet',
       max_tokens: 50,
@@ -28,10 +31,21 @@ async function askMock(branch: string, launch = ''): Promise<string> {
     }),
     signal: AbortSignal.timeout(20_000),
   })
-  const body = await response.text()
-  assert.equal(response.status, 200, body)
+  return { status: response.status, body: await response.text() }
+}
+
+async function askMock(branch: string, launch = '', key = proxyKey): Promise<string> {
+  const { status, body } = await sendMock(branch, key, launch)
+  assert.equal(status, 200, body)
   return body
 }
+
+const manageKeys = (path: string, key: string, body: object): Promise<Response> =>
+  fetch(`http://127.0.0.1:4000${path}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 
 async function sql(query: string): Promise<string> {
   const response = await fetch('http://127.0.0.1:8123/', {
@@ -46,9 +60,9 @@ async function sql(query: string): Promise<string> {
 
 type DashboardRow = { branch: string; requests: number; cost: number }
 
-async function dashboardRows(): Promise<DashboardRow[]> {
+async function panel(title: string): Promise<(column: string) => any[]> {
   const dashboard = JSON.parse(readFileSync('infra/grafana/dashboards/cost.json', 'utf8'))
-  const table = dashboard.panels.find((panel: { type: string }) => panel.type === 'table')
+  const table = dashboard.panels.find((item: { title: string }) => item.title === title)
   const response = await fetch('http://127.0.0.1:3000/api/ds/query', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -57,9 +71,12 @@ async function dashboardRows(): Promise<DashboardRow[]> {
   const text = await response.text()
   assert.ok(response.ok, text)
   const { schema, data } = JSON.parse(text).results.A.frames[0]
-  const column = (name: string) =>
-    data.values[schema.fields.findIndex((field: { name: string }) => field.name === name)]
-  return ((column('repo_name') ?? []) as string[]).flatMap((name, i) =>
+  return (name) => data.values[schema.fields.findIndex((field: { name: string }) => field.name === name)] ?? []
+}
+
+async function dashboardRows(): Promise<DashboardRow[]> {
+  const column = await panel('Cost by repo, branch and model')
+  return (column('repo_name') as string[]).flatMap((name, i) =>
     name === repo
       ? [{ branch: column('branch_name')[i], requests: Number(column('requests')[i]), cost: column('cost_usd')[i] }]
       : [],
@@ -154,19 +171,39 @@ try {
   console.log('ok  recording a history twice changes nothing, and a reused branch name keeps its costs apart')
 
   compose('run', '--rm', '--no-deps', 'migrate', 'node', 'src/db/admin.ts', 'seed')
+  const requestsOf = async (): Promise<Record<string, number>> => {
+    const column = await panel('Cost by person')
+    return Object.fromEntries((column('person') as string[]).map((person, i) => [person, Number(column('requests')[i])]))
+  }
+  const before = await requestsOf()
+  await Promise.all([askMock('people', '', ana), askMock('people', '', ana), askMock('people', '', ben)])
+  const people = () => sql(`SELECT user_id, count(), sum(cost_usd) > 0 FROM codegate.requests WHERE repo = '${repo}' AND branch = 'people' GROUP BY user_id ORDER BY user_id FORMAT TSV`)
+  await eventually('the requests of Ana and Ben', async () => (await people()) === 'ana\t2\t1\nben\t1\t1')
+  const after = await requestsOf()
+  assert.deepEqual([after.ana! - (before.ana ?? 0), after.ben! - (before.ben ?? 0)], [2, 1])
+  console.log('ok  the cost of two users is kept apart on the dashboard')
+
+  const newKey = () => /sk-cg_[\w-]{43}/.exec(compose('run', '--rm', '--no-deps', 'migrate', 'node', 'src/db/admin.ts', 'user', tempUser, 'web'))![0]
+  const oldKey = newKey()
+  assert.equal((await sendMock('people', oldKey)).status, 200)
+  const replaced = newKey()
+  assert.deepEqual([(await sendMock('people', oldKey)).status, (await sendMock('people', replaced)).status], [401, 200])
+  assert.equal((await manageKeys('/key/generate', replaced, { user_id: 'ana' })).status, 403)
+  console.log('ok  a new token replaces the old one at the proxy, and a user cannot create keys')
+
   const search = async (token: string, q: string): Promise<string[]> =>
     (await api('GET', `/assets?q=${encodeURIComponent(q)}`, undefined, token)).body.map((hit: any) => hit.asset_id)
-  assert.notDeepEqual(await search('ana-local', 'retry'), await search('ben-local', 'retry'))
+  assert.notDeepEqual(await search(ana, 'retry'), await search(ben, 'retry'))
   const word = `verify${Date.now()}`
-  const created = await api('POST', '/assets', { team: 'payments', kind: 'doc', name: repo, content: `Only ${word}.` }, 'ana-local')
+  const created = await api('POST', '/assets', { team: 'payments', kind: 'doc', name: repo, content: `Only ${word}.` }, ana)
   assert.equal(created.status, 201)
   const share = `/assets/${created.body.id}/shares/web`
   const finds = async (token: string) => (await search(token, word)).includes(created.body.id)
-  assert.deepEqual([await finds('ana-local'), await finds('ben-local')], [true, false])
-  assert.equal((await api('PUT', share, { role: 'viewer' }, 'ana-local')).status, 204)
-  assert.equal(await finds('ben-local'), true)
-  assert.equal((await api('DELETE', share, undefined, 'ana-local')).status, 204)
-  assert.equal(await finds('ben-local'), false)
+  assert.deepEqual([await finds(ana), await finds(ben)], [true, false])
+  assert.equal((await api('PUT', share, { role: 'viewer' }, ana)).status, 204)
+  assert.equal(await finds(ben), true)
+  assert.equal((await api('DELETE', share, undefined, ana)).status, 204)
+  assert.equal(await finds(ben), false)
   console.log('ok  two users get different results, and a removed share disappears from the next search')
 
   const ask = async (token: string): Promise<string[]> => {
@@ -176,15 +213,15 @@ try {
     await client.close()
     return result.structuredContent.hits.map((hit: any) => hit.name)
   }
-  const [forAna, forBen] = [await ask('ana-local'), await ask('ben-local')]
+  const [forAna, forBen] = [await ask(ana), await ask(ben)]
   assert.equal(forAna[0], 'Payments retry policy')
   assert.ok(!forBen.includes('Payments retry policy'))
   console.log('ok  over MCP, a question in other words finds the policy for Ana and not for Ben')
 
   compose('stop', 'ollama')
   try {
-    assert.equal((await api('GET', '/assets?q=retry', undefined, 'ana-local')).status, 503)
-    assert.equal((await api('GET', '/assets/00000000-0000-4000-8000-000000000001', undefined, 'ana-local')).status, 200)
+    assert.equal((await api('GET', '/assets?q=retry', undefined, ana)).status, 503)
+    assert.equal((await api('GET', '/assets/00000000-0000-4000-8000-000000000001', undefined, ana)).status, 200)
     console.log('ok  without the embedding model, search answers 503 and reading still works')
   } finally {
     compose('up', '-d', '--no-deps', '--wait', 'ollama')
@@ -194,7 +231,7 @@ try {
   try {
     const started = Date.now()
     assert.equal((await api('GET', path)).status, 503)
-    assert.equal((await api('GET', '/assets?q=retry', undefined, 'ana-local')).status, 503)
+    assert.equal((await api('GET', '/assets?q=retry', undefined, ana)).status, 503)
     assert.equal((await api('POST', '/ingest/litellm', duplicate)).status, 200)
     console.log(`ok  without Postgres the API answers 503 after ${Date.now() - started} ms and still records cost`)
   } finally {
@@ -246,6 +283,8 @@ try {
   await sleep(6_000)
   console.log('info rows for the outage request after recovery:', await sql(`SELECT count() FROM codegate.llm_requests FINAL WHERE repo = '${repo}' AND branch = 'outage'`))
 } finally {
+  await manageKeys('/key/delete', proxyKey, { key_aliases: [tempUser] })
+  await manageKeys('/user/delete', proxyKey, { user_ids: [tempUser] })
   await sql(`DELETE FROM codegate.llm_requests WHERE repo = '${repo}'`)
-  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`, '-c', `DELETE FROM assets WHERE name = '${repo}'`, '-c', `DELETE FROM jobs WHERE repo LIKE '${repo}%'`)
+  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`, '-c', `DELETE FROM assets WHERE name = '${repo}'`, '-c', `DELETE FROM jobs WHERE repo LIKE '${repo}%'`, '-c', `DELETE FROM users WHERE id = '${tempUser}'`)
 }

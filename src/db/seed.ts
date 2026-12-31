@@ -2,11 +2,11 @@ import type { Sql } from 'postgres'
 import type { NewAsset, SharedRole } from '../assets/asset.ts'
 import type { Embedder } from '../assets/embed.ts'
 import { postgresAssets } from '../assets/store.ts'
-import { setUser } from './users.ts'
+import type { User } from './users.ts'
 
-const users = [
-  { id: 'ana', teams: ['payments'], token: 'ana-local' },
-  { id: 'ben', teams: ['web'], token: 'ben-local' },
+export const demoUsers: User[] = [
+  { id: 'ana', teams: ['payments'], token: 'sk-demo-ana-local' },
+  { id: 'ben', teams: ['web'], token: 'sk-demo-ben-local' },
 ]
 
 type SeedAsset = NewAsset & { id: string; token: string; share?: [team: string, role: SharedRole] }
@@ -14,7 +14,7 @@ type SeedAsset = NewAsset & { id: string; token: string; share?: [team: string, 
 const assets: SeedAsset[] = [
   {
     id: '00000000-0000-4000-8000-000000000001',
-    token: 'ana-local',
+    token: 'sk-demo-ana-local',
     team: 'payments',
     kind: 'policy',
     name: 'Payments retry policy',
@@ -32,7 +32,7 @@ Do not retry a declined card or an invalid request. Return the error to the call
   },
   {
     id: '00000000-0000-4000-8000-000000000002',
-    token: 'ben-local',
+    token: 'sk-demo-ben-local',
     team: 'web',
     kind: 'doc',
     name: 'Web request guide',
@@ -46,7 +46,7 @@ Cancel a request after 10 seconds and show a message with a button to try again.
   },
   {
     id: '00000000-0000-4000-8000-000000000003',
-    token: 'ana-local',
+    token: 'sk-demo-ana-local',
     team: 'payments',
     kind: 'prompt',
     name: 'Code review prompt',
@@ -55,8 +55,7 @@ Cancel a request after 10 seconds and show a message with a button to try again.
   },
 ]
 
-export async function seed(sql: Sql, embedder: Embedder): Promise<void> {
-  for (const user of users) await setUser(sql, user)
+export async function seedAssets(sql: Sql, embedder: Embedder): Promise<void> {
   const store = postgresAssets(sql, embedder)
   for (const { id, token, share, ...asset } of assets) {
     const existing = await sql`SELECT 1 FROM assets WHERE id = ${id}`
