@@ -1,5 +1,7 @@
 export const MAX_CHUNK = 1_500
 
+const HEADING = /^#{1,6} /
+
 function splitLong(block: string): string[] {
   const parts: string[] = []
   let rest = block
@@ -14,13 +16,33 @@ function splitLong(block: string): string[] {
   return rest ? [...parts, rest] : parts
 }
 
-// Cuts at headings, and otherwise packs whole paragraphs up to the limit.
+// Paragraphs and headings each start a block. A fenced code block stays whole, so a "# comment" in it is not a heading.
+function blocks(content: string): string[] {
+  const found: string[] = []
+  let lines: string[] = []
+  let fence = ''
+  const close = () => {
+    found.push(lines.join('\n').trim())
+    lines = []
+  }
+  for (const line of content.split(/\r?\n/)) {
+    const mark = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
+    if (!fence && (line.trim() === '' || HEADING.test(line))) close()
+    if (mark && !fence) fence = mark
+    else if (mark && mark.startsWith(fence) && line.trim() === mark) fence = ''
+    lines.push(line)
+  }
+  close()
+  return found.filter(Boolean)
+}
+
+// Cuts at headings, and otherwise packs whole blocks up to the limit.
 export function chunk(content: string): string[] {
   const chunks: string[] = []
   let current = ''
-  for (const block of content.replaceAll('\r\n', '\n').split(/\n\s*\n|\n(?=#{1,6} )/).flatMap((part) => splitLong(part.trim()))) {
+  for (const block of blocks(content).flatMap(splitLong)) {
     const fits = current.length + block.length + 2 <= MAX_CHUNK
-    if (current && fits && !/^#{1,6} /.test(block)) current += `\n\n${block}`
+    if (current && fits && !HEADING.test(block)) current += `\n\n${block}`
     else {
       if (current) chunks.push(current)
       current = block

@@ -2,7 +2,7 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1, P2, P4 and P5 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
+P1, P2, P4, P5 and P6 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
 
 ## Decisions
 
@@ -80,7 +80,7 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 - `users (id, token_hash)`, `teams (id)`, `memberships (user_id, team_id)`
 - `assets (id, team_id, kind, name, current_version)`
 - `asset_versions (asset_id, version, content, sha256, created_by, created_at)`, never updated in place
-- `chunks (asset_id, position, text, tsv)`, only for the current version. P6 adds `embedding`
+- `chunks (asset_id, position, text, tsv, embedding)`, only for the current version
 - `grants (asset_id, team_id, role)`
 - `jobs (id, kind, shard_key, dedupe_key, state, owner, lease_until)`
 
@@ -114,7 +114,7 @@ Example question: "Which retry policy applies to the payments service?"
 | `search_assets` | Read | Row-level security |
 | `list_versions` | Read | Row-level security |
 | `download_artifact` | Read | Row-level security, size limit |
-| `compliance_check` | Read | Fixed rules in code, no model call |
+| `compliance_check` | Read | Fixed rules in code, no model call. Saving runs the same rules and refuses secrets and hidden text |
 | `update_asset` | Creates a new version | Editor role, plus an `expected_version` that must match |
 
 Row-level security means that a query with a missing filter returns nothing extra. The API must connect as a role that does not own the tables, because owners bypass it by default. Asset text is untrusted input to Claude, so a malicious document must never gain more than the caller's own rights.
@@ -239,21 +239,43 @@ What P5 showed:
 - Under row-level security, Postgres read every chunk for each search. The full-text operator is not marked leakproof, so Postgres checks permissions first and cannot start from a text index. Search time therefore grows with the number of chunks, and no text index was added.
 
 Known limits:
-- Search uses English word forms, and every word of the query must match. P6 measures whether that is good enough for questions.
+- Text search uses English word forms.
 - There is no route to rename or delete an asset.
 - The ingest token still protects cost and change history. Those are not split by user.
 
 ### P6. Let Claude search and update assets
 
-- [ ] Depends on: P5
-- [ ] Files: `src/{assets,api}/`
-- [ ] Build: the five MCP tools, embeddings from a local Ollama model, and hybrid ranking
-- [ ] Unit: two updates with the same `expected_version` give one success and one conflict
-- [ ] Live: from Claude Code, ask a question that only a restricted document answers. The permitted user gets a cited answer, and the other user gets none
-- [ ] Live: seed a document that tells Claude to edit another asset. The caller has no editor role, so the edit fails
-- [ ] Perf: recall at 5 on 30 hand-written questions, hybrid against full-text only. Drop the embeddings if hybrid is not better
+- [x] Depends on: P5
+- [x] Files: `src/assets/`, `bin/cg-claude`, `docker-compose.yml`, `test-db/`
+- [x] Build: five MCP tools at `/mcp`, embeddings from a local Ollama model, and hybrid ranking
+- [x] Unit: two updates with the same `expected_version` give one success and one conflict
+- [x] Unit: a document tells Claude to edit another asset. The caller has no editor role, so the edit fails
+- [x] Live: over MCP, a question in other words finds the policy for the permitted user and not for the other user
+- [ ] Live: ask the same question in Claude Code with a real model, and check that the answer cites the policy
+- [x] Perf: hybrid ranking beats text search on 30 hand-written questions
 
-Start with exact vector search. An approximate index filters after it searches, so it can return too few permitted rows.
+The search merges two rankings. Embeddings find an answer that uses other words. Full-text search finds exact names and error codes. Results that are not similar enough are dropped, so an unrelated question returns nothing.
+
+What P6 showed. The test set is the 41 Markdown files that ship with Fastify (914 chunks) and 30 questions written before any search ran:
+
+| Ranking | Answer in the top 5 |
+| --- | --- |
+| Text, every word must match (P5) | 1 of 30 |
+| Text, any word may match | 12 of 30 |
+| Embeddings, `nomic-embed-text` | 24 of 30 |
+| Embeddings, `embeddinggemma` | 28 of 30 |
+| `embeddinggemma` plus every-word text (used) | 28 of 30 |
+
+- The text half earns its place on exact names. For 15 names such as error codes, embeddings alone filled 65% of the top 5 with matching chunks, and the merged ranking 94%.
+- The best score for 12 unrelated queries was 0.26, and the lowest score for a right answer was 0.31. The limit is 0.28. It was chosen on this same test set, so it may need to change for other content.
+- Over 10,000 chunks, the database part of a search takes 22 ms at p95 (300 searches, one run). The search compares every chunk the caller may read, so no approximate index can hide a permitted result.
+- The questions avoid the words of the docs on purpose, which is harder for text search than everyday queries.
+
+Known limits:
+- Without the embedding model, search and saving answer 503. Reading still works.
+- Saving a long text takes seconds, because every chunk is embedded before it is stored.
+- The compliance check uses fixed patterns. It catches known key formats and hidden characters, not every secret.
+- Row-level security limits what a planted instruction can reach. It cannot stop Claude from misusing rights that the caller does have.
 
 ### P7. Spread work with consistent hashing
 

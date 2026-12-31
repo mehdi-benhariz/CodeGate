@@ -1,5 +1,6 @@
 import type { Sql } from 'postgres'
 import type { NewAsset, SharedRole } from '../assets/asset.ts'
+import type { Embedder } from '../assets/embed.ts'
 import { postgresAssets } from '../assets/store.ts'
 import { setUser } from './users.ts'
 
@@ -54,9 +55,9 @@ Cancel a request after 10 seconds and show a message with a button to try again.
   },
 ]
 
-export async function seed(sql: Sql): Promise<void> {
+export async function seed(sql: Sql, embedder: Embedder): Promise<void> {
   for (const user of users) await setUser(sql, user)
-  const store = postgresAssets(sql)
+  const store = postgresAssets(sql, embedder)
   for (const { id, token, share, ...asset } of assets) {
     const existing = await sql`SELECT 1 FROM assets WHERE id = ${id}`
     if (existing.length > 0) continue

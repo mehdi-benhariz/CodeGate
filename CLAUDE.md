@@ -11,16 +11,16 @@ Node 24 runs the TypeScript directly, so there is no build step. Write `.ts` in 
 - `npm ci --ignore-scripts` installs dependencies.
 - `make up` builds and starts the stack. `make down` stops it and keeps the data.
 - `make test` runs the type check and the unit tests. It needs no Docker.
-- `make live` checks the running stack end to end. It stops ClickHouse and Postgres for a few seconds each.
-- `make test-db` checks the permissions and the search speed on a temporary database. It needs the stack.
+- `make live` checks the running stack end to end. It stops ClickHouse, Postgres and Ollama for a few seconds each.
+- `make test-db` checks permissions, search speed and search quality on temporary databases. It needs the stack.
 - `make seed` adds two demo users, `ana` and `ben`, with three assets. `make user NAME=sam TEAMS=payments,web` adds a user, or replaces their teams and token, and prints the token once.
-- `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH.
+- `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH. Set `CODEGATE_TOKEN` to a user token to give Claude the asset tools.
 - `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data.
 - `bin/codegate sync --repo <path>` records the last 90 days of `main` with its rework. `bin/codegate changes --repo <path>` lists them with their AI cost. Both need the stack.
 
 Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.
 
-`make up` runs `infra/clickhouse/init.sql` every time, so each statement in it must be safe to repeat. For Postgres, add a new numbered file to `src/db/migrations/` and never edit an applied one. Every new table that the API can read needs row-level security, or `make test-db` fails.
+`make up` runs `infra/clickhouse/init.sql` every time, so each statement in it must be safe to repeat. For Postgres, add a new numbered file to `src/db/migrations/` and never edit an applied one. Every new table that the API can read needs row-level security, or `make test-db` fails. The embedding model is pinned in `src/assets/embed.ts`. Changing it needs a migration that empties `chunks`, and `make up` then fills it again.
 
 Never add a command here before it has run successfully.
 

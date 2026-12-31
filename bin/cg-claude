@@ -30,7 +30,19 @@ async function recordBranch() {
   }
 }
 
-const child = spawn(process.env.CLAUDE_BIN ?? 'claude', process.argv.slice(2), {
+// Claude Code fills in the token itself, so the token never shows up in the process list.
+const mcp = {
+  mcpServers: {
+    codegate: {
+      type: 'http',
+      url: `${process.env.CODEGATE_API_URL ?? 'http://127.0.0.1:8080'}/mcp`,
+      headers: { Authorization: 'Bearer ${CODEGATE_TOKEN}' },
+    },
+  },
+}
+const mcpArgs = process.env.CODEGATE_TOKEN ? [`--mcp-config=${JSON.stringify(mcp)}`] : []
+
+const child = spawn(process.env.CLAUDE_BIN ?? 'claude', [...mcpArgs, ...process.argv.slice(2)], {
   stdio: 'inherit',
   env: {
     ...process.env,

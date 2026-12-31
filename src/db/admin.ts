@@ -1,18 +1,23 @@
 import { randomBytes } from 'node:crypto'
 import postgres from 'postgres'
 import { z } from 'zod'
+import { ollama, pullModel } from '../assets/embed.ts'
+import { indexMissing } from '../assets/store.ts'
 import { migrate } from './migrate.ts'
 import { seed } from './seed.ts'
 import { setUser } from './users.ts'
 
-const env = z.object({ OWNER_DATABASE_URL: z.string().min(1), API_DB_PASSWORD: z.string().min(1) }).parse(process.env)
+const env = z.object({ OWNER_DATABASE_URL: z.string().min(1), API_DB_PASSWORD: z.string().min(1), OLLAMA_URL: z.url() }).parse(process.env)
 const [command, ...args] = process.argv.slice(2)
 const sql = postgres(env.OWNER_DATABASE_URL, { onnotice: () => {}, max: 1 })
 
 try {
   if (command === 'migrate') await migrate(sql, env.API_DB_PASSWORD)
-  else if (command === 'seed') {
-    await seed(sql)
+  else if (command === 'index') {
+    await pullModel(env.OLLAMA_URL)
+    console.log(`Indexed ${await indexMissing(sql, ollama(env.OLLAMA_URL))} assets.`)
+  } else if (command === 'seed') {
+    await seed(sql, ollama(env.OLLAMA_URL))
     console.log('Demo users: ana (team payments, token ana-local) and ben (team web, token ben-local).')
   } else if (command === 'user') {
     const [id, teams] = args
@@ -20,7 +25,7 @@ try {
     const token = `cg_${randomBytes(32).toString('base64url')}`
     await setUser(sql, { id, teams: teams.split(',').map((team) => team.trim()).filter(Boolean), token })
     console.log(`Token for ${id}: ${token}\nIt is shown only now. Any earlier token for ${id} no longer works.`)
-  } else throw new Error('usage: admin migrate | seed | user <name> <team,team>')
+  } else throw new Error('usage: admin migrate | index | seed | user <name> <team,team>')
 } catch (err) {
   console.error(err instanceof Error ? err.message : err)
   process.exitCode = 1
