@@ -197,6 +197,27 @@ try {
   assert.deepEqual((await api('GET', path)).body, answers[0])
   console.log('ok  the history survives a Postgres restart')
 
+  // Ordered pairs of commits of this repo, spread over five made-up repo names.
+  const commits = execFileSync('git', ['log', '--format=%H', '-12'], { encoding: 'utf8' }).trim().split('\n')
+  const pairs = commits.flatMap((base) => commits.flatMap((head) => (base === head ? [] : [{ base_sha: base, head_sha: head }]))).slice(0, 100)
+  assert.equal(pairs.length, 100, 'the live check needs at least 11 commits')
+  const jobs = await Promise.all(pairs.map((pair, i) => api('POST', '/jobs', { ...pair, repo: `${repo}-${i % 5}`, path: process.cwd() })))
+  assert.ok(jobs.every((job) => job.status === 202))
+  const psql = (query: string) => compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-At', '-c', query).trim()
+  let victim = ''
+  await eventually('a worker with a job', async () => (victim = psql(`SELECT owner FROM jobs WHERE repo LIKE '${repo}%' AND state = 'running' LIMIT 1`)) !== '')
+  // A worker id starts with the host name of its container, which is the container id.
+  execFileSync('docker', ['kill', victim.split('-')[0]!], { stdio: 'ignore' })
+  const killed = Date.now()
+  for (let left = '1'; left !== '0'; await sleep(1_000)) {
+    left = psql(`SELECT count(*) FROM jobs WHERE repo LIKE '${repo}%' AND state IN ('queued', 'running')`)
+    assert.ok(Date.now() - killed < 90_000, `${left} jobs are not finished`)
+  }
+  const [stored, taken, others] = psql(`SELECT count(*) FILTER (WHERE state = 'done'), count(*) FILTER (WHERE attempts > 1), count(DISTINCT owner) FROM jobs WHERE repo LIKE '${repo}%'`).split('|')
+  assert.equal(stored, '100')
+  console.log(`ok  100 jobs have one result each after a worker was killed (${taken} taken over, ${others} workers seen, ${Math.round((Date.now() - killed) / 1000)} s)`)
+  compose('up', '-d', '--no-deps', '--wait', 'worker')
+
   const since = new Date().toISOString()
   compose('stop', 'clickhouse')
   try {
@@ -219,5 +240,5 @@ try {
   console.log('info rows for the outage request after recovery:', await sql(`SELECT count() FROM codegate.llm_requests FINAL WHERE repo = '${repo}' AND branch = 'outage'`))
 } finally {
   await sql(`DELETE FROM codegate.llm_requests WHERE repo = '${repo}'`)
-  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`, '-c', `DELETE FROM assets WHERE name = '${repo}'`)
+  compose('exec', '-T', 'postgres', 'psql', '-U', 'codegate', '-c', `DELETE FROM repos WHERE repo = '${repo}'`, '-c', `DELETE FROM assets WHERE name = '${repo}'`, '-c', `DELETE FROM jobs WHERE repo LIKE '${repo}%'`)
 }

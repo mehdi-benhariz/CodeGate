@@ -11,11 +11,11 @@ Node 24 runs the TypeScript directly, so there is no build step. Write `.ts` in 
 - `npm ci --ignore-scripts` installs dependencies.
 - `make up` builds and starts the stack. `make down` stops it and keeps the data.
 - `make test` runs the type check and the unit tests. It needs no Docker.
-- `make live` checks the running stack end to end. It stops ClickHouse, Postgres and Ollama for a few seconds each.
-- `make test-db` checks permissions, search speed and search quality on temporary databases. It needs the stack.
+- `make live` checks the running stack end to end. It stops ClickHouse, Postgres and Ollama for a few seconds each, and kills one worker.
+- `make test-db` checks permissions, the job queue, search speed and search quality on temporary databases. It needs the stack. `make bench-ring` compares ways to share jobs.
 - `make seed` adds two demo users, `ana` and `ben`, with three assets. `make user NAME=sam TEAMS=payments,web` adds a user, or replaces their teams and token, and prints the token once.
 - `bin/cg-claude --model mock-sonnet` starts Claude Code through the proxy for free. Set `CLAUDE_BIN` if `claude` is not on the PATH. Set `CODEGATE_TOKEN` to a user token to give Claude the asset tools.
-- `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data.
+- `bin/codegate analyze --repo <path> --base main` prints the impact report. Add `--json` for the full data, or `--remote` to run it on a worker. Workers see only repos inside `REPOS_DIR`, an absolute path that defaults to this repo. Set it in `.env` and run `make up`.
 - `bin/codegate sync --repo <path>` records the last 90 days of `main` with its rework. `bin/codegate changes --repo <path>` lists them with their AI cost. Both need the stack.
 
 Forbidden imports are listed in an optional `codegate.json` in the analyzed repo: `{ "rules": [{ "name": "...", "from": "ui/**", "to": "db/**" }] }`.

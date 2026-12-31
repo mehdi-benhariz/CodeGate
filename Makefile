@@ -1,4 +1,4 @@
-.PHONY: up migrate index down seed user test test-db live logs
+.PHONY: up migrate index down seed user test test-db bench-ring live logs
 
 up:
 	docker compose up -d --wait clickhouse
@@ -32,9 +32,13 @@ test:
 
 # Uses temporary databases on the running Postgres. Takes about a minute.
 test-db:
-	node --test test-db/assets.ts
+	node --test test-db/assets.ts test-db/jobs.ts
 	node test-db/search-speed.ts
 	node test-db/search-quality.ts
+
+# Compares the ring with simpler ways to share jobs. Takes over a minute.
+bench-ring:
+	node test-db/ring-speed.ts
 
 live:
 	node scripts/live.ts

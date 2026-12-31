@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ollama } from '../assets/embed.ts'
 import { postgresAssets } from '../assets/store.ts'
 import { postgresChanges } from '../rework/store.ts'
+import { jobQueue } from '../worker/jobs.ts'
 import { clickHouseStore } from './clickhouse.ts'
 import { buildServer } from './server.ts'
 
@@ -22,6 +23,7 @@ const sql = postgres(env.DATABASE_URL, { onnotice: () => {}, connect_timeout: 5 
 
 const app = buildServer({
   changes: postgresChanges(sql),
+  jobs: jobQueue(sql),
   assets: postgresAssets(sql, ollama(env.OLLAMA_URL)),
   ingestToken: env.INGEST_TOKEN,
   usage: clickHouseStore({
