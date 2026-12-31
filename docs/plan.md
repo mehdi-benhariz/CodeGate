@@ -2,10 +2,9 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1, P2 and P4 to P8 are built. Four things are open:
+P1 to P8 are built. These things are open:
 
-- P3, the pull request comment, is on its own branch, `p3-pr-comment`. It has never run on GitHub, and it conflicts with `main` in three files.
-- The Trivy scan does not run on GitHub yet.
+- The workflow with the pull request comment and the image scan has never run on GitHub. It was only rehearsed locally.
 - No request has gone to a real model yet, because that needs an `ANTHROPIC_API_KEY`. All tests use the mock model.
 - Every proxied request is recorded under one user, because `bin/cg-claude` uses the shared LiteLLM key. Cost per person needs one LiteLLM key for each user.
 
@@ -70,7 +69,7 @@ CodeGate/
   scripts/                   live check, image scan, demo data
   test/fixtures/             small git repos with known impact
   test-db/                   checks that need the running databases
-  .github/workflows/         comes with P3
+  .github/workflows/         tests, image scan and pull request comment
   docs/plan.md
 ```
 
@@ -98,7 +97,7 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 
 1. While coding, `bin/cg-claude` sends `{"repo": ..., "branch": ...}` in the `x-litellm-spend-logs-metadata` header. Claude Code adds its own `x-claude-code-session-id`.
 2. LiteLLM forwards the request, then posts a log record to the CodeGate API within a few seconds. The API validates it and writes one row to ClickHouse.
-3. The PR opens. GitHub Actions runs `codegate analyze --base <sha> --head <sha>`.
+3. The PR opens. GitHub Actions runs `codegate analyze --offline --base <sha> --head <sha>`.
 4. The analyzer finds changed symbols with Tree-sitter, walks the reverse import and call graph, checks import rules, and looks for undeclared packages.
 5. The job creates or updates one PR comment, found by a hidden marker. A rerun edits the same comment.
 6. After the merge, `codegate sync` reads the main branch from local git and sends each change to the API. A request counts towards the next merge of its branch.
@@ -107,7 +106,7 @@ Create each folder in the PR that first needs it. `analyzer`, scoring and the ri
 Two limits follow from this flow:
 
 - **A new PR has no rework result.** Its comment can only show the history of the files it touches. The PR's own result exists 14 days after the merge.
-- **The CI job cannot reach a laptop.** The Actions comment contains impact only. Run `codegate analyze` on the laptop to see cost and past rework too.
+- **The CI job cannot reach a laptop.** The Actions comment contains impact and past rework. Run `codegate analyze` on the laptop to see AI cost too.
 
 ## Data flow B: a permission-aware query
 
@@ -199,8 +198,11 @@ Known limits:
 - [x] Unit: rendering the same report twice gives identical Markdown
 - [ ] Live: push twice to one PR. It has one comment, which shows the second commit
 - [ ] Perf: total job time. Fails above 2 minutes
+- [x] Rehearsal: on Linux, with no network and a stand-in for GitHub, two pushes give one comment that shows the second commit
 
 Use the `pull_request` trigger. Do not check out PR code under `pull_request_target`, because that gives untrusted code a write token. PRs from forks get a read-only token, so they get a job summary instead of a comment.
+
+The job cannot reach the stack, so the comment has no AI cost. It does show past rework, because `codegate analyze --offline` reads that from the git history of the base branch.
 
 ### P4. Track rework over 14 days
 
@@ -319,7 +321,7 @@ What P7 showed, with 96 jobs over 12 repos of 150 files and 3 workers (average o
 - [x] Depends on: P4
 - [x] Files: `Dockerfile`, `docker-compose.yml`, `scripts/scan.ts`, `scripts/demo.ts`, `test/images.test.ts`, `src/db/migrations/005_smaller_model.sql`
 - [x] Build: a non-root image with a read-only filesystem, a Trivy scan, and seed data for a full demo
-- [ ] Build: the same scan as a GitHub Actions job. It waits with the other GitHub work
+- [x] Build: the same scan as a GitHub Actions job, on every pull request and once a week
 - [x] Unit: the compose file has no image without a digest, and no port that other computers can reach
 - [x] Live: add a package with a known critical vulnerability. `make scan` fails. Remove it, and it passes
 - [x] Live: the API, workers, mock provider, LiteLLM and Grafana run as a normal user, with no special rights and a read-only filesystem
