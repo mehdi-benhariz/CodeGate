@@ -265,7 +265,7 @@ What P6 showed. The test set is the 41 Markdown files that ship with Fastify (91
 | Text, any word may match | 12 of 30 |
 | Embeddings, `nomic-embed-text` | 24 of 30 |
 | Embeddings, `embeddinggemma` | 28 of 30 |
-| `embeddinggemma` plus every-word text (used) | 28 of 30 |
+| `embeddinggemma` plus every-word text (used) | 28 of 30, and 27 with the 8-bit build used since P8 |
 
 - The text half earns its place on exact names. For 15 names such as error codes, embeddings alone filled 65% of the top 5 with matching chunks, and the merged ranking 94%.
 - The best score for 12 unrelated queries was 0.26, and the lowest score for a right answer was 0.31. The limit is 0.28. It was chosen on this same test set, so it may need to change for other content.
@@ -307,14 +307,27 @@ What P7 showed, with 96 jobs over 12 repos of 150 files and 3 workers (average o
 
 ### P8. Scan and harden the images
 
-- [ ] Depends on: P4
-- [ ] Files: `Dockerfile`, `docker-compose.yml`, `.github/workflows/`
-- [ ] Build: a non-root image with a read-only filesystem, a Trivy job, and seed data for a full demo
-- [ ] Unit: the compose file has no image without a digest
-- [ ] Live: add a package with a known critical vulnerability on a branch. The job fails. Remove it, and the job passes
-- [ ] Perf: `docker compose up` to all healthy, with images already pulled. Fails above 60 s
+- [x] Depends on: P4
+- [x] Files: `Dockerfile`, `docker-compose.yml`, `scripts/scan.ts`, `scripts/demo.ts`, `test/images.test.ts`, `src/db/migrations/005_smaller_model.sql`
+- [x] Build: a non-root image with a read-only filesystem, a Trivy scan, and seed data for a full demo
+- [ ] Build: the same scan as a GitHub Actions job. It waits with the other GitHub work
+- [x] Unit: the compose file has no image without a digest, and no port that other computers can reach
+- [x] Live: add a package with a known critical vulnerability. `make scan` fails. Remove it, and it passes
+- [x] Live: the API, workers, mock provider, LiteLLM and Grafana run as a normal user, with no special rights and a read-only filesystem
+- [x] Perf: `docker compose up` to all healthy, with images already pulled. Fails above 60 s
 
-Fail the build on fixable high and critical findings in the CodeGate image. For LiteLLM, ClickHouse and Grafana, only report findings, because you cannot patch them.
+`make scan` fails on fixable high and critical findings in the CodeGate image. `make scan-others` only reports on the other images, because CodeGate cannot patch them. The scanner reads each image from a pipe. It gets no Docker socket, no network and no files of the host.
+
+Postgres, ClickHouse and Ollama still start as root and only lose the right to gain new rights. The first two switch to a normal user by themselves.
+
+What P8 showed:
+
+- Trivy found a fixable high BusyBox flaw in the current Alpine image. The build now installs Alpine's updates. The CodeGate image has 0 high and 0 critical findings.
+- The other images on 2026-12-31, as critical and high counts: ClickHouse 0 and 0, LiteLLM 0 and 1, Ollama 0 and 2, Grafana 0 and 98, Postgres with pgvector 2 and 123. One of the two critical ones has a fix, which needs a newer image.
+- Start-up took 16 and 19 s after hardening, and 26 and 35 s before, on a computer with other work. A new install took 36 s. It also downloads a Grafana plugin of 130 MB and the embedding model of 340 MB.
+- The first run of the real Ollama container was too slow to use. Docker has no GPU on a Mac, and the default build of the model has no fast path on this processor. The 8-bit build embeds 4 long chunks in 0.37 s instead of 8.7 s, and a query in 33 ms instead of 174 ms. It answers 27 of the 30 test questions instead of 28.
+- Ollama also starts a thread on every core. On a busy computer one query then took 4 to 5 s, so CodeGate asks for half the cores.
+- A worker can read every file inside `REPOS_DIR`, including a `.env` file. It has no use for them, so keep secrets out of that folder where you can.
 
 ## Supply chain rules from P1 on
 
@@ -323,6 +336,7 @@ In March 2026 attackers moved the tags of `trivy-action` to malicious code. Lite
 - Pin every image by digest and every GitHub Action by commit SHA.
 - Use a LiteLLM release later than 1.82.8 after checking its advisory page.
 - Run Trivy in a job that has no secrets and a read-only token.
+- Before changing the Trivy digest in `scripts/scan.ts`, read its advisory page and check the signature: `cosign verify --certificate-identity-regexp '^https://github\.com/aquasecurity/trivy/' --certificate-oidc-issuer https://token.actions.githubusercontent.com docker.io/aquasec/trivy@<digest>`. Versions 0.69.4 to 0.69.6 were malicious.
 - Give the proxy its own Anthropic key with a low spend limit.
 - Bind all ports to `127.0.0.1`.
 

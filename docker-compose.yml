@@ -1,7 +1,22 @@
 name: codegate
 
+x-no-new-rights: &no-new-rights
+  security_opt: ["no-new-privileges:true"]
+
+# Cannot write any file outside its volumes and holds no special right.
+x-locked: &locked
+  <<: *no-new-rights
+  read_only: true
+  cap_drop: [ALL]
+
+x-codegate: &codegate
+  <<: *locked
+  image: codegate:local
+  build: .
+
 services:
   clickhouse:
+    <<: *no-new-rights
     image: clickhouse/clickhouse-server:26.8.80.15@sha256:b9311b0dd27b1997969ab2dc15fc6a50fa64864905fe7b89df05ceaaa94ee9dc
     environment:
       CLICKHOUSE_USER: codegate
@@ -18,6 +33,7 @@ services:
       retries: 30
 
   postgres:
+    <<: *no-new-rights
     image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     environment:
       POSTGRES_USER: codegate
@@ -33,7 +49,7 @@ services:
 
   # Only this container holds the owner password. The API connects as a role that row-level security applies to.
   migrate:
-    build: .
+    <<: *codegate
     command: ["node", "src/db/admin.ts", "migrate"]
     environment:
       OWNER_DATABASE_URL: postgres://codegate:${POSTGRES_PASSWORD:-codegate-local}@postgres:5432/codegate
@@ -44,6 +60,7 @@ services:
       postgres: { condition: service_healthy }
 
   ollama:
+    <<: *no-new-rights
     image: ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
     environment:
       OLLAMA_KEEP_ALIVE: "-1"
@@ -58,7 +75,7 @@ services:
       retries: 30
 
   api:
-    build: .
+    <<: *codegate
     environment:
       INGEST_TOKEN: ${INGEST_TOKEN:-ingest-local}
       CLICKHOUSE_URL: http://clickhouse:8123
@@ -80,7 +97,7 @@ services:
 
   # Reads repos at the same path as on the host, read-only.
   worker:
-    build: .
+    <<: *codegate
     command: ["node", "src/worker/main.ts"]
     environment:
       DATABASE_URL: postgres://codegate_worker:${WORKER_DB_PASSWORD:-codegate-worker-local}@postgres:5432/codegate
@@ -96,7 +113,7 @@ services:
       - ${REPOS_DIR:-${PWD}}:${REPOS_DIR:-${PWD}}:ro
 
   mock-provider:
-    build: .
+    <<: *codegate
     command: ["node", "src/mock-provider/main.ts"]
     init: true
     healthcheck:
@@ -106,9 +123,13 @@ services:
       retries: 15
 
   litellm:
+    <<: *locked
+    user: "65534:65534"
+    tmpfs: [/tmp]
     image: litellm/litellm:v1.108.36@sha256:d99a87ebbfc0499cd8b19dadb06a2d98b3489eb107953a953e71035f7a14fc73
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
+      HOME: /tmp
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-codegate-local}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CODEGATE_INGEST_URL: http://api:8080/ingest/litellm
@@ -127,6 +148,8 @@ services:
       retries: 40
 
   grafana:
+    <<: *locked
+    tmpfs: [/tmp]
     image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-codegate-local}
@@ -147,6 +170,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 40
+      # The first start downloads a plugin of 130 MB.
+      start_period: 10m
 
 volumes:
   clickhouse:
