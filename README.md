@@ -2,6 +2,8 @@
 
 CodeGate shows what AI coding costs, what each pull request can break, and how much of the merged code gets rewritten within 14 days. It runs on your own computer with Docker.
 
+> **This is a learning project.** I built it to test [pstack](https://github.com/cursor/plugins/tree/main/pstack), a set of engineering skills for AI coding agents. It is not meant for production use.
+
 - **AI cost by repo, branch and model.** Claude Code runs through a local [LiteLLM](https://docs.litellm.ai) proxy, and a Grafana dashboard shows the spend. Prompts and responses are not stored.
 - **Impact reports.** For TypeScript and JavaScript repos, `codegate analyze` lists the endpoints, pages, tests and other code that a branch may affect. It also flags forbidden imports and undeclared packages.
 - **Rework tracking.** `codegate sync` reads the git history and measures how many of each change's added lines were rewritten or deleted within 14 days.
