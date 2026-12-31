@@ -2,7 +2,14 @@
 
 CodeGate records what AI coding costs, shows what each pull request can break, and measures how much of that code gets reworked. It also serves prompts, policies and docs to Claude with permissions applied.
 
-P1, P2, P4, P5, P6 and P7 are built. P3 is on its own branch, `p3-pr-comment`. Items marked "to prove" are assumptions that the named PR must test.
+P1, P2 and P4 to P8 are built. Four things are open:
+
+- P3, the pull request comment, is on its own branch, `p3-pr-comment`. It has never run on GitHub, and it conflicts with `main` in three files.
+- The Trivy scan does not run on GitHub yet.
+- No request has gone to a real model yet, because that needs an `ANTHROPIC_API_KEY`. All tests use the mock model.
+- Every proxied request is recorded under one user, because `bin/cg-claude` uses the shared LiteLLM key. Cost per person needs one LiteLLM key for each user.
+
+Items marked "to prove" are assumptions that the named PR must test.
 
 ## Decisions
 
@@ -60,8 +67,10 @@ CodeGate/
     mock-provider/           fake Anthropic API for local use
     worker/                  ring, job claiming
     db/                      migrations, seed data
+  scripts/                   live check, image scan, demo data
   test/fixtures/             small git repos with known impact
-  .github/workflows/
+  test-db/                   checks that need the running databases
+  .github/workflows/         comes with P3
   docs/plan.md
 ```
 
